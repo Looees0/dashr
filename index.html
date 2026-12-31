@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#07131f" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><path fill='%23ffd23f' d='M0 0h10v10H0z'/><path fill='%2314213d' d='M2 2.5h2v2H2zM6 2.5h2v2H6zM2 6.5h6V8H2z'/></svg>" />
+    <title>dashr</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <main id="menu">
+      <h1>dashr</h1>
+      <p id="status" role="status">Drop in a song and play it as a level.</p>
+      <progress id="progress" max="1" value="0" hidden></progress>
+      <section id="setup" aria-label="Level setup" hidden>
+        <div id="preview">
+          <canvas id="waveform" role="slider" tabindex="0" aria-label="Song position" aria-valuemin="0" aria-valuenow="0"></canvas>
+          <div id="legend">
+            <button id="listen" type="button">Listen</button>
+            <span class="key high">High energy</span>
+            <span class="key bass">Bass beat</span>
+            <span class="key mid">Mid beat</span>
+            <span id="best"></span>
+            <button id="copy-best" type="button" aria-live="polite" hidden>Copy Score</button>
+          </div>
+        </div>
+        <fieldset id="difficulty">
+          <legend>Difficulty</legend>
+          <label><input type="radio" name="difficulty" value="easy" /><span>Easy</span></label>
+          <label><input type="radio" name="difficulty" value="normal" /><span>Normal</span></label>
+          <label><input type="radio" name="difficulty" value="hard" /><span>Hard</span></label>
+          <label><input type="radio" name="difficulty" value="insane" /><span>Insane</span></label>
+        </fieldset>
+        <div id="options">
+          <label class="slider" title="Raise it if you hear the beats late, as with Bluetooth headphones">
+            <span>Audio offset <output id="offset-value"></output></span>
+            <input id="offset" type="range" min="-150" max="150" step="5" />
+          </label>
+          <label class="slider">
+            <span>Volume <output id="volume-value"></output></span>
+            <input id="volume" type="range" min="0" max="100" step="1" />
+          </label>
+          <div id="practice-options">
+            <label><input id="practice-option" type="checkbox" /> Practice mode</label>
+            <label><input id="auto-option" type="checkbox" /> Auto checkpoints</label>
+          </div>
+        </div>
+      </section>
+      <div id="actions">
+        <button id="play" type="button" hidden>Play</button>
+        <button id="choose" type="button">Choose MP3 or WAV</button>
+      </div>
+      <p id="hint">Hold Space or the left mouse button to jump and to fly up. Tap it on a ring in mid-air: yellow and pink jump again, blue flips gravity. Esc returns here.</p>
+      <input id="file" type="file" accept="audio/*,.mp3,.wav" hidden />
+      <!-- Inside the menu, so that it can never show up during a run. -->
+      <div id="update" role="status" hidden>
+        <span>New version available</span>
+        <button id="reload" type="button">Reload &amp; Update</button>
+      </div>
+    </main>
+    <section id="complete" role="dialog" aria-labelledby="complete-heading" tabindex="-1" hidden>
+      <div id="result">
+        <h2 id="complete-heading"></h2>
+        <p id="complete-track"></p>
+        <dl>
+          <div><dt>Difficulty</dt><dd id="complete-difficulty"></dd></div>
+          <div><dt>Attempts</dt><dd id="complete-attempts"></dd></div>
+        </dl>
+        <div id="complete-actions">
+          <button id="again" type="button" aria-keyshortcuts="Space">Play Again <kbd>Space</kbd></button>
+          <button id="copy-score" type="button" aria-live="polite">Copy Score</button>
+          <button id="to-menu" type="button" aria-keyshortcuts="Escape">Menu <kbd>Esc</kbd></button>
+        </div>
+      </div>
+    </section>
+    <div id="hud" role="toolbar" aria-label="Practice mode" hidden>
+      <button id="practice" type="button" aria-keyshortcuts="P">Practice <kbd>P</kbd></button>
+      <button id="place" type="button" aria-keyshortcuts="Z">Checkpoint <kbd>Z</kbd></button>
+      <button id="remove" type="button" aria-keyshortcuts="X">Delete last <kbd>X</kbd></button>
+      <button id="auto" type="button">Auto every 4 s</button>
+    </div>
+    <div id="drop-target" hidden>Drop to load this song</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

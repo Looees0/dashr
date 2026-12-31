@@ -1,0 +1,443 @@
+:root {
+  color-scheme: dark;
+  --ink: #14213d;
+  --cube: #ffd23f;
+  --muted: #a9c1d6;
+  --checkpoint: #3dff7a;
+  --update: #2fe8ff;
+  font-family: system-ui, 'Segoe UI', sans-serif;
+  color: #fff;
+  background: #07131f;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+}
+
+#menu {
+  position: fixed;
+  inset: 0 0 26%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 1.5rem;
+  text-align: center;
+}
+
+/* With a song loaded the menu needs the room that the ground takes up. */
+#menu.ready {
+  inset: 0;
+  justify-content: safe center;
+  overflow-y: auto;
+  background: rgb(7 19 31 / 0.85);
+}
+
+#menu.ready h1 {
+  font-size: clamp(2.5rem, 9vh, 4.5rem);
+}
+
+h1 {
+  margin: 0;
+  font: 900 clamp(4rem, 15vw, 9rem) / 0.9 'Arial Black', 'Segoe UI Black', system-ui, sans-serif;
+  letter-spacing: -0.05em;
+  color: var(--cube);
+  text-shadow: 0 0.05em 0 var(--ink);
+}
+
+#menu p {
+  margin: 0;
+  max-width: 36rem;
+  overflow-wrap: anywhere;
+}
+
+#status {
+  font-size: 1.2rem;
+}
+
+#status.error {
+  color: #ffb4a8;
+}
+
+#hint {
+  color: var(--muted);
+}
+
+#actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+button {
+  padding: 0.8rem 1.4rem;
+  border: 2px solid #fff;
+  border-radius: 4px;
+  background: transparent;
+  color: #fff;
+  font: 700 1rem system-ui, 'Segoe UI', sans-serif;
+  cursor: pointer;
+}
+
+button:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+
+button:focus-visible {
+  outline: 3px solid var(--cube);
+  outline-offset: 3px;
+}
+
+#play,
+#play[hidden] + #choose,
+#again {
+  border-color: var(--cube);
+  background: var(--cube);
+  color: var(--ink);
+}
+
+#play:hover,
+#play[hidden] + #choose:hover,
+#again:hover {
+  background: #ffe07a;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#setup {
+  display: grid;
+  gap: 1rem;
+  width: min(54rem, 100%);
+}
+
+#waveform {
+  display: block;
+  width: 100%;
+  height: clamp(8rem, 25vh, 13rem);
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+#waveform:focus-visible {
+  outline: 3px solid var(--cube);
+  outline-offset: 3px;
+}
+
+#legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.25rem;
+  margin-top: 0.6rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+#listen {
+  min-width: 5.5rem;
+  padding: 0.35rem 0.9rem;
+  font-size: 0.9rem;
+}
+
+.key::before {
+  content: '';
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.45em;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.key.bass::before {
+  background: var(--cube);
+}
+
+.key.high::before {
+  width: 1.2em;
+  border-radius: 2px;
+  background: linear-gradient(90deg, hsl(310 100% 64%), hsl(95 100% 64%));
+}
+
+#best {
+  margin-left: auto;
+  color: #fff;
+  font-weight: 700;
+}
+
+#copy-best {
+  min-width: 7.5rem;
+  padding: 0.35rem 0.9rem;
+  font-size: 0.9rem;
+}
+
+button.copied,
+button.copied:hover {
+  border-color: var(--checkpoint);
+  background: transparent;
+  color: var(--checkpoint);
+}
+
+#difficulty {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 0;
+  padding: 0;
+  border: 2px solid rgb(255 255 255 / 0.55);
+  border-radius: 4px;
+}
+
+#difficulty legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+#difficulty label {
+  position: relative;
+  cursor: pointer;
+}
+
+#difficulty input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+#difficulty span {
+  display: block;
+  padding: 0.6rem 0.25rem;
+  font-weight: 700;
+}
+
+#difficulty label:hover span {
+  background: rgb(255 255 255 / 0.12);
+}
+
+#difficulty input:checked + span {
+  background: #fff;
+  color: var(--ink);
+}
+
+#difficulty input:focus-visible + span {
+  outline: 3px solid var(--cube);
+  outline-offset: 3px;
+}
+
+#options {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: center;
+  gap: 1rem 2rem;
+  text-align: left;
+}
+
+.slider span {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 0.35rem;
+}
+
+.slider output {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.slider input {
+  display: block;
+  width: 100%;
+  margin: 0;
+}
+
+input {
+  accent-color: var(--cube);
+}
+
+#practice-options {
+  display: grid;
+  gap: 0.35rem;
+}
+
+#practice-options label:has(:disabled) {
+  opacity: 0.5;
+}
+
+@media (max-width: 40rem) {
+  #options {
+    grid-template-columns: 1fr;
+  }
+
+  #best {
+    margin-left: 0;
+  }
+}
+
+/* On the ground, below everything that has to be watched. */
+#hud {
+  position: fixed;
+  left: 1rem;
+  bottom: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+#hud button {
+  padding: 0.45rem 0.8rem;
+  border-color: rgb(255 255 255 / 0.55);
+  background: rgb(7 19 31 / 0.6);
+  font-size: 0.9rem;
+}
+
+#hud button:hover:enabled {
+  border-color: #fff;
+}
+
+#hud button[aria-pressed='true'] {
+  border-color: var(--checkpoint);
+  color: var(--checkpoint);
+}
+
+kbd {
+  margin-left: 0.3rem;
+  font: inherit;
+  opacity: 0.65;
+}
+
+#complete {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  overflow-y: auto;
+  background: rgb(7 19 31 / 0.6);
+}
+
+#complete:focus {
+  outline: none;
+}
+
+#result {
+  display: grid;
+  gap: 1.25rem;
+  width: min(38rem, 100%);
+  padding: 2rem;
+  border: 2px solid var(--cube);
+  border-radius: 8px;
+  background: rgb(7 19 31 / 0.92);
+  text-align: center;
+}
+
+#result h2 {
+  margin: 0;
+  font: 900 clamp(2rem, 6vw, 3.25rem) / 1 'Arial Black', 'Segoe UI Black', system-ui, sans-serif;
+  letter-spacing: -0.04em;
+  color: var(--cube);
+}
+
+#complete-track {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+#result dl {
+  display: flex;
+  justify-content: center;
+  gap: 3rem;
+  margin: 0;
+}
+
+#result dt {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+#result dd {
+  margin: 0.2rem 0 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+#complete-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+#copy-score {
+  min-width: 9.5rem;
+}
+
+/* In the corner, clear of the menu's own controls. */
+#update {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.6rem 0.6rem 0.6rem 1rem;
+  border: 2px solid var(--update);
+  border-radius: 6px;
+  background: rgb(7 19 31 / 0.92);
+  box-shadow: 0 0 18px rgb(47 232 255 / 0.45), inset 0 0 12px rgb(47 232 255 / 0.15);
+  font-weight: 700;
+}
+
+#reload {
+  padding: 0.45rem 0.9rem;
+  border-color: var(--update);
+  background: var(--update);
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+#reload:hover {
+  background: #8bf2ff;
+}
+
+progress {
+  width: min(20rem, 80%);
+  accent-color: var(--cube);
+}
+
+#drop-target {
+  position: fixed;
+  inset: 1rem;
+  display: grid;
+  place-items: center;
+  border: 4px solid var(--cube);
+  background: rgb(7 19 31 / 0.85);
+  font-size: 1.6rem;
+  font-weight: 700;
+  pointer-events: none;
+}

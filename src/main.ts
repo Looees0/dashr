@@ -7,6 +7,7 @@ import { DIFFICULTY_SETTINGS, isDifficulty } from './difficulty.ts';
 import type { Difficulty } from './difficulty.ts';
 import { GameEngine } from './gameEngine.ts';
 import type { GameView, MusicPlayer } from './gameEngine.ts';
+import { JumpInput, MOUSE_LEFT, isJumpKey, letterOf } from './jumpInput.ts';
 import { generateLevel } from './levelGenerator.ts';
 import type { Level } from './levelGenerator.ts';
 import { planParts } from './levelParts.ts';
@@ -288,7 +289,13 @@ async function play(): Promise<void> {
   game = new GameEngine(level, output.createPlayer(buffer));
   game.setPractice(practice);
   game.setAutoCheckpoints(settings.autoCheckpoints);
-  game.start();
+  startRun(game);
+}
+
+/** Every run starts with nothing held, whatever is still down from before it. */
+function startRun(engine: GameEngine): void {
+  jumpInput.clear();
+  engine.start();
 }
 
 function showMenu(): void {
@@ -355,7 +362,7 @@ function playAgain(): void {
   // A button that keeps the focus would take the next press of Space for itself.
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   hideComplete();
-  game?.start();
+  if (game) startRun(game);
 }
 
 function returnToMenu(): void {
@@ -404,28 +411,20 @@ function frame(timestamp: number): void {
 
 // Input ---------------------------------------------------------------------
 
-function pressJump(): void {
-  if (completedAt === null) game?.setJumpHeld(true);
-}
-
-function releaseJump(): void {
-  game?.setJumpHeld(false);
-}
-
-/** The letter printed on the key, or its place on a US keyboard for other alphabets. */
-function letterOf(event: KeyboardEvent): string {
-  return (/^[a-z]$/i.test(event.key) ? event.key : event.code.replace(/^Key/, '')).toLowerCase();
-}
+const jumpInput = new JumpInput((held) => game?.setJumpHeld(held));
+jumpInput.listenForReleases(window, document);
 
 addEventListener('keydown', (event) => {
   if (!game) return;
-  if (event.code === 'Space') {
+  if (completedAt !== null && event.code === 'Space') {
     // On the completion screen, Space presses the button that Tab has moved to.
-    if (completedAt !== null && event.target instanceof HTMLButtonElement) return;
+    if (event.target instanceof HTMLButtonElement) return;
     event.preventDefault();
-    if (event.repeat) return;
-    if (completedAt !== null) playAgain();
-    else pressJump();
+    if (!event.repeat) playAgain();
+  } else if (completedAt === null && isJumpKey(event)) {
+    // Space and the up arrow would scroll the page, also while they repeat.
+    event.preventDefault();
+    if (!event.repeat) jumpInput.press(event.code);
   } else if (event.code === 'Escape') {
     returnToMenu();
   } else if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -435,17 +434,9 @@ addEventListener('keydown', (event) => {
     else if (letter === 'x') game.removeCheckpoint();
   }
 });
-addEventListener('keyup', (event) => {
-  if (event.code === 'Space') releaseJump();
+canvas.addEventListener('mousedown', (event) => {
+  if (event.button === 0 && game && completedAt === null) jumpInput.press(MOUSE_LEFT);
 });
-canvas.addEventListener('pointerdown', (event) => {
-  if (event.button === 0) pressJump();
-});
-addEventListener('pointerup', (event) => {
-  if (event.button === 0) releaseJump();
-});
-addEventListener('pointercancel', releaseJump);
-addEventListener('blur', releaseJump);
 
 // Suspending the context freezes its clock, which pauses music and game together.
 document.addEventListener('visibilitychange', () => {

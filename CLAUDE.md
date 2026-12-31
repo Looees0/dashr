@@ -20,6 +20,7 @@ Keep concerns strictly separated.
 **Page**
 - `index.html`, `src/style.css` — Menu, practice HUD, Level Complete screen and update banner. The banner sits inside `#menu`, so it can't show during a run.
 - `src/main.ts` — Wires the page together: file loading, menu, input, Level Complete screen, copy buttons and the frame loop.
+- `src/jumpInput.ts` — The set of held jump keys and buttons (Space, ↑, W, left mouse), merged into one held-or-not state. Cleared when the page loses focus and when a run starts.
 - `src/storage.ts` — Settings and best runs (percent and attempts) in localStorage, keyed by a hash of the file's contents.
 - `src/score.ts` — Puts a run into words for the Level Complete screen and Copy Score.
 - `src/updateChecker.ts` — Compares the deployed `version.json` with the running build, every minute and on returning to the page.
@@ -69,7 +70,7 @@ Static site for Vercel or Cloudflare Pages: build command `npm run build`, outpu
 - Never place two ground spikes closer than `1.15 * d_jump`. Dense beats must resolve into elevated block staircases, safe landing platforms at jump apex, or jump orbs/pads.
 
 ### 3. Geometry Dash Game Feel
-- **Hold-to-jump:** Holding Space or LMB must immediately trigger the next jump on the first frame the cube touches ground.
+- **Hold-to-jump:** Holding Space, ↑, W or LMB must immediately trigger the next jump on the first frame the cube touches ground.
 - **Fair hitboxes:** Spike collision boxes must be inset by ~35% relative to their rendered triangles.
 - **Cube rotation:** Rotate smoothly while airborne; snap cleanly to the nearest 90° on landing.
 - **Instant flow:** On death, run a brief hit-stop (~40ms) + particle burst, then auto-restart after `0.4s` with zero blocking Game Over modals.

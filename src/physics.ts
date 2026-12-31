@@ -31,7 +31,10 @@ export const ORB_VELOCITY = { yellow: JUMP_VELOCITY, pink: 15 } as const;
 /** Blue orbs flip gravity, and start the cube off towards its new floor at this speed. */
 export const FLIP_VELOCITY = 8;
 
-/** While flying, a ceiling hangs this high above the ground. */
+/** The ball falls more gently than the cube, so that a crossing from floor to ceiling can be read. */
+export const BALL_GRAVITY = 70;
+
+/** Outside cube mode, a ceiling hangs this high above the ground. */
 export const CEILING = 8;
 export const SHIP_LIFT = 40;
 export const SHIP_GRAVITY = 34;
@@ -41,6 +44,12 @@ export const SHIP_MAX_SPEED = 11;
 export const SPIKE_HITBOX_SCALE = 1 - 0.35;
 export const SPIKE_WIDTH = 1;
 export const SPIKE_HEIGHT = 1;
+/** Drawn height of a spike bed; its hitbox is inset like that of a spike. */
+export const BED_HEIGHT = 0.6;
+/** Beds are never longer than this; longer stretches are several beds in a row. */
+export const MAX_BED_LENGTH = 8;
+/** How much shorter a bed's hitbox is than the bed, at each end. */
+const BED_INSET = 0.15;
 /** Fraction of a saw's drawn radius that kills. */
 export const SAW_HITBOX_SCALE = 0.8;
 /** Radius of the wave's hitbox; the arrow is drawn much larger. */
@@ -73,10 +82,12 @@ const MAX_EXIT_CLIMB = 6;
 /** Half a turn per full jump. */
 const SPIN_SPEED = Math.PI / T_AIR;
 const QUARTER_TURN = Math.PI / 2;
+/** Radians the ball turns per block: slower than real rolling, which would be a blur. */
+const BALL_SPIN = 1;
 /** How quickly the ship's nose follows its direction, per second. */
 const SHIP_TURN_RATE = 14;
 
-export type Mode = 'cube' | 'ship' | 'wave';
+export type Mode = 'cube' | 'ship' | 'wave' | 'ball';
 
 /** 1 pulls down, -1 pulls up. */
 export type Gravity = 1 | -1;
@@ -87,6 +98,18 @@ export interface Spike {
   /** Surface it is fixed to. The ground if absent. */
   y?: number;
   /** Whether it hangs from that surface instead of standing on it. */
+  flipped?: boolean;
+}
+
+/**
+ * A strip of small spikes along a surface, in ball parts. It is there to be avoided by
+ * changing sides, not to be jumped, so the spacing of spikes doesn't apply to it.
+ */
+export interface SpikeBed {
+  x0: number;
+  x1: number;
+  /** Surface it is fixed to. The ground if absent. */
+  y?: number;
   flipped?: boolean;
 }
 
@@ -172,10 +195,12 @@ export interface ModeChange {
 
 /**
  * Every list is sorted by x. Things in the same list never overlap one another in x,
- * so there is at most one block, one roof and one tunnel at any x.
+ * so there is at most one block, one roof and one tunnel at any x. Only spike beds may
+ * overlap, one on the floor and one on the ceiling; they are sorted by where they begin.
  */
 export interface Obstacles {
   spikes: readonly Spike[];
+  beds: readonly SpikeBed[];
   blocks: readonly Block[];
   roofs: readonly Roof[];
   pits: readonly Pit[];
@@ -191,7 +216,7 @@ export interface Obstacles {
 }
 
 export const EMPTY_WORLD: Obstacles = {
-  spikes: [], blocks: [], roofs: [], pits: [], gravity: [], pads: [], orbs: [],
+  spikes: [], beds: [], blocks: [], roofs: [], pits: [], gravity: [], pads: [], orbs: [],
   pillars: [], saws: [], tunnels: [], diamonds: [], modes: [],
 };
 
@@ -200,7 +225,7 @@ export interface PlayerState {
   x: number;
   y: number;
   vy: number;
-  /** Always 1 outside cube mode. */
+  /** Always 1 in ships and waves. */
   gravity: Gravity;
   grounded: boolean;
   /** Radians, clockwise. */
@@ -215,6 +240,7 @@ export interface PlayerState {
   /**
    * Whether the current press has not caused a jump yet. Orbs need such a press,
    * so holding on from the last jump sails through them, but pressing early works.
+   * The ball changes sides once for each such press.
    */
   pressReady: boolean;
   /** Pads and orbs work once: those with an index below these are spent. */
@@ -236,13 +262,19 @@ export function createPlayer(x = 0): PlayerState {
 export function stepPlayer(player: PlayerState, x: number, held: boolean, world: Obstacles): void {
   if (player.dead) return;
   player.landed = false;
-  player.pressReady = held && (player.pressReady || !player.held);
+  const isNewPress = held && !player.held;
+  player.pressReady = held && (player.pressReady || isNewPress);
   player.held = held;
 
   const mode = modeAt(world.modes, x);
-  if (mode !== player.mode) enterMode(player, mode);
+  if (mode !== player.mode) {
+    enterMode(player, mode);
+    // Holding on from a jump or a climb must not turn the ball over as soon as it lands.
+    if (mode === 'ball') player.pressReady = isNewPress;
+  }
 
   if (mode === 'cube') stepCube(player, x, world);
+  else if (mode === 'ball') stepBall(player, x, world);
   else if (mode === 'ship') stepShip(player, x, world);
   else stepWave(player, x, world);
   player.x = x;
@@ -261,6 +293,9 @@ function enterMode(player: PlayerState, mode: Mode): void {
   if (mode === 'cube') {
     player.y = Math.max(0, player.y);
     player.vy = Math.min(player.vy, MAX_EXIT_CLIMB);
+  } else if (mode === 'ball') {
+    player.y = clamp(player.y, 0, CEILING - CUBE);
+    player.vy = Math.min(player.vy, MAX_EXIT_CLIMB);
   } else {
     // Half the speed carries over, which feels smooth without a lurch.
     player.vy = clamp(player.vy / 2, -SHIP_MAX_SPEED, SHIP_MAX_SPEED);
@@ -273,32 +308,54 @@ function stepCube(cube: PlayerState, x: number, world: Obstacles): void {
   if (cube.grounded && cube.held) jump(cube);
 
   if (!cube.grounded) {
-    // Exact integration for constant acceleration, so a simulated jump lasts
-    // exactly 2 * v0 / g rather than drifting with the step size.
-    const pull = GRAVITY * cube.gravity;
-    cube.y += cube.vy * PHYSICS_DT - 0.5 * pull * PHYSICS_DT * PHYSICS_DT;
-    cube.vy -= pull * PHYSICS_DT;
+    fall(cube, GRAVITY);
     cube.rotation += cube.gravity * SPIN_SPEED * PHYSICS_DT;
   }
 
   touchSolids(cube, x, world);
+  if (cube.landed) cube.rotation = Math.round(cube.rotation / QUARTER_TURN) * QUARTER_TURN;
+  cube.dead ||= hitsSpikes(x, cube.y, world);
   if (cube.dead) return;
-
-  const { spikes } = world;
-  const reach = HALF_CUBE + SPIKE_WIDTH;
-  for (let i = firstPast(spikes, x - reach); i < spikes.length; i++) {
-    if (spikes[i].x > x + reach) break;
-    if (hitsSpike(x, cube.y, spikes[i])) {
-      cube.dead = true;
-      return;
-    }
-  }
 
   if (cube.gravity > 0) touchPads(cube, x, world.pads);
   if (!cube.grounded && cube.pressReady) touchOrbs(cube, x, world.orbs);
 
   // Hold-to-jump: relaunch on the very step the cube touches down.
   if (cube.grounded && cube.held) jump(cube);
+}
+
+/**
+ * Rolls along the floor or the ceiling, and changes sides when pressed. A press in
+ * mid-air counts on touchdown if it is still held by then; holding on doesn't repeat it.
+ */
+function stepBall(ball: PlayerState, x: number, world: Obstacles): void {
+  if (ball.grounded && ball.pressReady) turnOver(ball);
+  if (!ball.grounded) fall(ball, BALL_GRAVITY);
+  ball.rotation += ball.gravity * BALL_SPIN * Math.max(0, x - ball.x);
+
+  touchSolids(ball, x, world, CEILING);
+  ball.dead ||= hitsSpikes(x, ball.y, world);
+  if (ball.dead) return;
+
+  // Like the cube, it answers a waiting press on the very step it touches down.
+  if (ball.grounded && ball.pressReady) turnOver(ball);
+}
+
+function turnOver(ball: PlayerState): void {
+  ball.vy = FLIP_VELOCITY * ball.gravity;
+  ball.gravity = ball.gravity > 0 ? -1 : 1;
+  ball.grounded = false;
+  ball.pressReady = false;
+}
+
+/**
+ * Exact integration for constant acceleration, so a simulated jump lasts exactly
+ * 2 * v0 / g rather than drifting with the step size.
+ */
+function fall(player: PlayerState, strength: number): void {
+  const pull = strength * player.gravity;
+  player.y += player.vy * PHYSICS_DT - 0.5 * pull * PHYSICS_DT * PHYSICS_DT;
+  player.vy -= pull * PHYSICS_DT;
 }
 
 function crossGravityPortals(cube: PlayerState, x: number, portals: readonly GravityPortal[]): void {
@@ -313,9 +370,10 @@ function crossGravityPortals(cube: PlayerState, x: number, portals: readonly Gra
 /**
  * Lands the cube, lets it run off edges, and kills it against walls. Heights in here
  * are measured against gravity, so upside down is not a special case: the soles are
- * always at `feet`, and a floor is always whatever lies below them.
+ * always at `feet`, and a floor is always whatever lies below them. A corridor has a
+ * solid `ceiling` all along.
  */
-function touchSolids(cube: PlayerState, x: number, { blocks, roofs, pits }: Obstacles): void {
+function touchSolids(cube: PlayerState, x: number, { blocks, roofs, pits }: Obstacles, ceiling = Infinity): void {
   const { gravity } = cube;
   const left = x - HALF_CUBE;
   const right = x + HALF_CUBE;
@@ -336,6 +394,7 @@ function touchSolids(cube: PlayerState, x: number, { blocks, roofs, pits }: Obst
   const pit = pits[firstPast(pits, left, endOf)];
   const isOverPit = pit !== undefined && pit.x0 <= left && pit.x1 >= right;
   let crashed = !isOverPit && hitsSide(-Infinity, 0);
+  if (ceiling < Infinity) crashed ||= hitsSide(ceiling, Infinity);
   for (let i = firstPast(blocks, left, endOf); i < blocks.length && blocks[i].x0 < right; i++) {
     crashed ||= hitsSide(blocks[i].bottom ?? -Infinity, blocks[i].top);
   }
@@ -359,7 +418,6 @@ function touchSolids(cube: PlayerState, x: number, { blocks, roofs, pits }: Obst
     cube.vy = 0;
     cube.grounded = true;
     cube.landed = true;
-    cube.rotation = Math.round(cube.rotation / QUARTER_TURN) * QUARTER_TURN;
   } else if (climb > 0 && feet + CUBE > overhead) {
     // Bumped its head: that stops the climb, but isn't deadly.
     cube.y = gravity > 0 ? overhead - CUBE : -overhead;
@@ -367,6 +425,7 @@ function touchSolids(cube: PlayerState, x: number, { blocks, roofs, pits }: Obst
   }
 }
 
+const startOf = (item: { x0: number }) => item.x0;
 const endOf = (item: { x1: number }) => item.x1;
 
 function touchPads(cube: PlayerState, x: number, pads: readonly Pad[]): void {
@@ -531,6 +590,22 @@ export function spikeHitbox(spike: Spike) {
     baseY: centroidY - centroidY * SPIKE_HITBOX_SCALE,
     apexY: centroidY + (SPIKE_HEIGHT - centroidY) * SPIKE_HITBOX_SCALE,
   };
+}
+
+/** Whether a one-block box touches any spike or spike bed. */
+function hitsSpikes(x: number, y: number, { spikes, beds }: Obstacles): boolean {
+  const reach = HALF_CUBE + SPIKE_WIDTH;
+  for (let i = firstPast(spikes, x - reach); i < spikes.length && spikes[i].x <= x + reach; i++) {
+    if (hitsSpike(x, y, spikes[i])) return true;
+  }
+  for (let i = firstPast(beds, x - HALF_CUBE - MAX_BED_LENGTH, startOf); i < beds.length; i++) {
+    const { x0, x1, y: surface = 0, flipped } = beds[i];
+    if (x0 >= x + HALF_CUBE) return false;
+    const near = flipped ? surface - y - CUBE : y - surface;
+    const isLevel = near < BED_HEIGHT * SPIKE_HITBOX_SCALE && near + CUBE > 0;
+    if (isLevel && x - HALF_CUBE < x1 - BED_INSET && x + HALF_CUBE > x0 + BED_INSET) return true;
+  }
+  return false;
 }
 
 function hitsSpike(x: number, y: number, spike: Spike): boolean {

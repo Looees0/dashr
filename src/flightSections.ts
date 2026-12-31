@@ -32,7 +32,7 @@ export interface Flight {
  * way, and needs time to notice the new mode and get into line.
  */
 export const ENTRY_SECONDS = 1.15;
-/** Open space before the portal out. */
+/** Open space before the portal out, at the least. */
 export const EXIT_SECONDS = 0.7;
 const MIDDLE = CEILING / 2;
 
@@ -55,6 +55,14 @@ const CURVE_STEP = 0.06;
 const FLARE = 0.45;
 /** Half the width of a stalactite's base, in blocks at 1x speed. */
 const STALACTITE_HALF = 1.5;
+/** How much wider than usual the gaps of a slalom are: it swings further instead. */
+const SLALOM_WIDTH = 1.15;
+/** Beats at least this strong get a blade across from a slalom's pillar, in loud parts. */
+const ACCENT_STRENGTH = 0.75;
+const ACCENT_ENERGY = 0.8;
+const ISLAND_HEIGHT = { min: 1, max: 2.4 } as const;
+/** An island nearer than this to the floor or the ceiling joins it: the way round would be a trap. */
+const MIN_WAY_ROUND = 1.3;
 /** Small blades sit this far beside the large ones. */
 const SATELLITE_OFFSET = 1.7;
 const SATELLITE_RADIUS = 0.55;
@@ -68,6 +76,8 @@ const MIN_ROOM = 2.25;
 const FUNNEL = 6;
 /** How much wider than usual a beat funnel begins. */
 const FUNNEL_WIDTH = 2.1;
+/** The same for every other beat of a swell. */
+const SWELL_WIDTH = 1.7;
 /** Turning this many seconds late must still miss the walls. */
 const WAVE_FORGIVENESS = 0.055;
 /** Smallest diamond, and how far from the middle the way round one may lead. */
@@ -105,7 +115,9 @@ export function buildShipFlight(
       gates: 1.15,
       curve: phrase.pulses.length > 2 ? 1.2 : 0,
       stalactites: 1.2,
-      saws: 1 + 0.4 * phrase.energy,
+      saws: phrase.isGentle ? 0 : 1 + 0.4 * phrase.energy,
+      slalom: 1.1 + 0.3 * phrase.energy,
+      islands: 1.1 + 0.2 * phrase.energy,
     });
     if (!kind) continue;
     builder[kind](phrase);
@@ -214,6 +226,50 @@ class ShipBuilder implements Record<ShipPiece, (phrase: Phrase) => void> {
     });
   }
 
+  /**
+   * Tall pillars from the floor and the ceiling in turn, with wide gaps. The renderer hangs
+   * a ring in each gap. In loud parts a blade faces the pillar on every strong beat.
+   */
+  slalom({ pulses, energy }: Phrase): void {
+    const { pillars, saws } = this.flight;
+    const clearance = this.clearance * SLALOM_WIDTH;
+    let up = this.last.y <= MIDDLE;
+    for (const beat of pulses) {
+      const y = this.aim({ ...beat, strength: 1 }, up, 1);
+      const x = this.at(beat.time);
+      const column = { x0: x - 0.5, x1: x + 0.5 };
+      const reach = (up ? y : CEILING - y) - clearance;
+      if (reach >= MIN_PILLAR) {
+        pillars.push(up ? { ...column, y0: 0, y1: reach } : { ...column, y0: CEILING - reach, y1: CEILING });
+      }
+      const r = Math.min(1.1, (up ? CEILING - y : y) - clearance);
+      if (energy >= ACCENT_ENERGY && beat.strength >= ACCENT_STRENGTH && r >= 0.4) {
+        saws.push({ x, y: up ? CEILING : 0, r });
+      }
+      up = !up;
+    }
+  }
+
+  /** Blocks floating in mid-air, to be passed above and below in turn. */
+  islands({ pulses }: Phrase): void {
+    let up = this.last.y <= MIDDLE;
+    pulses.forEach((beat, i) => {
+      const width = i % 3 === 2 ? 2.4 : 1.4;
+      const y = this.aim({ ...beat, strength: 1 }, up, width / 2 + 0.5);
+      // How far the side turned to the line is from the surface behind the island.
+      const reach = (up ? y : CEILING - y) - this.clearance;
+      const x = this.at(beat.time);
+      if (reach >= MIN_PILLAR) {
+        // Centred in the corridor if the line swings wide enough for that.
+        const height = clamp(2 * (reach - MIDDLE), ISLAND_HEIGHT.min, ISLAND_HEIGHT.max);
+        const gap = reach - height < MIN_WAY_ROUND ? 0 : reach - height;
+        const [y0, y1] = up ? [gap, reach] : [CEILING - reach, CEILING - gap];
+        this.flight.pillars.push({ x0: x - width / 2, x1: x + width / 2, y0, y1 });
+      }
+      up = !up;
+    });
+  }
+
   /** An open chamber with clusters of blades above and below the line. */
   saws({ pulses }: Phrase): void {
     const { saws } = this.flight;
@@ -279,7 +335,7 @@ export function buildWaveFlight(
   const flight = emptyFlight(part);
   const builder = new WaveBuilder(flight, part, timeline);
   for (const phrase of phrases) {
-    const kinds = picker.rank(phrase, { zigzag: 1, funnel: 1.1, diamonds: 1.5 });
+    const kinds = picker.rank(phrase, { zigzag: 1, funnel: 1.1, diamonds: 1.5, swell: 1.1, flare: 1 });
     const kind = kinds.find((option) => builder[option](phrase));
     if (kind) picker.use(phrase, kind, 'wave');
   }
@@ -320,6 +376,17 @@ class WaveBuilder implements Record<WavePiece, (phrase: Phrase) => boolean> {
   funnel({ pulses }: Phrase): boolean {
     const count = Math.max(1, pulses.length - 1);
     return this.turnOn(pulses, (i) => FUNNEL_WIDTH - ((FUNNEL_WIDTH - 1) * i) / count);
+  }
+
+  /** And the other way round: it starts out tight and opens up. */
+  flare({ pulses }: Phrase): boolean {
+    const count = Math.max(1, pulses.length - 1);
+    return this.turnOn(pulses, (i) => 1 + ((FUNNEL_WIDTH - 1) * i) / count);
+  }
+
+  /** Breathes: wide on one beat, tight on the next. */
+  swell({ pulses }: Phrase): boolean {
+    return this.turnOn(pulses, (i) => (i % 2 === 0 ? SWELL_WIDTH : 1));
   }
 
   /**

@@ -25,7 +25,9 @@ import type { BlockPattern, Look, Motif } from './palette.ts';
 import { ParticlePool } from './particles.ts';
 import { hash01 } from './phrases.ts';
 import {
+  BED_HEIGHT,
   CEILING,
+  MAX_BED_LENGTH,
   MAX_SAW_RADIUS,
   SCROLL_SPEED,
   SPIKE_HEIGHT,
@@ -84,7 +86,7 @@ const ORB_RADIUS = 0.42;
 /** Seconds that the ring thrown off by an orb, pad or portal takes to fade. */
 const PULSE_SECONDS = 0.4;
 
-const MODE_HUES: Record<Mode, number> = { cube: 130, ship: 318, wave: 190 };
+const MODE_HUES: Record<Mode, number> = { cube: 130, ship: 318, wave: 190, ball: 350 };
 /** One chevron at normal speed, two at 1.5x, three at 2x. */
 const SPEED_SIGNS: Record<SpeedMultiplier, { hue: number; chevrons: number }> = {
   1: { hue: 212, chevrons: 1 },
@@ -114,6 +116,15 @@ const FLOW_SPEED = 5;
 const CHECKPOINT_HUE = 135;
 /** Half a checkpoint diamond's height, in blocks. */
 const CHECKPOINT_SIZE = 0.42;
+
+/** Blocks between the tips of a spike bed. */
+const BED_TOOTH = 0.5;
+/** The ball is a gear with this many teeth; `BALL_CORE` is how far out the gaps between them reach. */
+const BALL_TEETH = 8;
+const BALL_CORE = 0.38;
+/** Rings that show the way through a slalom, and the gold they are drawn in. */
+const RING_HALF_HEIGHT = 1.25;
+const RING_HUE = 48;
 
 const SAW_TEETH = 12;
 /** Radians per second of song. */
@@ -248,8 +259,10 @@ export class Renderer {
       this.drawPits(view);
       if (!this.reducedMotion) this.drawArrows(decor);
       this.drawPortals(view, 'behind');
+      if (!this.reducedMotion) this.drawRings(view, decor, 'behind');
       this.drawBlocks(view, decor);
       this.drawRoofs(view, decor);
+      this.drawBeds(view);
       this.drawSpikes(view);
       this.drawPillars(view, decor);
       for (const tunnel of view.level.tunnels) this.drawTunnel(tunnel, patternAt(decor, tunnel[0].x));
@@ -269,7 +282,9 @@ export class Renderer {
       if (isBroken(view)) this.drawShockwave(view);
       else if (view.mode === 'ship') this.drawShip(view);
       else if (view.mode === 'wave') this.drawWave(view);
+      else if (view.mode === 'ball') this.drawBall(view);
       else this.drawCube(view);
+      if (!this.reducedMotion) this.drawRings(view, this.decorOf(view.level), 'in front');
       this.drawPortals(view, 'in front');
       this.drawParticles();
     }
@@ -935,6 +950,65 @@ export class Renderer {
     });
   }
 
+  /** Rows of small spikes on the side that the ball has to stay away from. */
+  private drawBeds(view: GameView): void {
+    const { ctx, unit, hazardHue, line, leftEdge, rightEdge } = this;
+    const { beds } = view.level;
+    const tall = BED_HEIGHT * unit - line / 2;
+    ctx.lineJoin = 'round';
+    for (let i = firstPast(beds, leftEdge - MAX_BED_LENGTH, (bed) => bed.x0); i < beds.length; i++) {
+      const { x0, x1, y = 0, flipped } = beds[i];
+      if (x0 > rightEdge) break;
+      if (x1 < leftEdge) continue;
+      const count = Math.max(1, Math.round((x1 - x0) / BED_TOOTH));
+      const tooth = ((x1 - x0) * unit) / count;
+      ctx.save();
+      ctx.translate(this.screenX(x0), this.screenY(y));
+      if (flipped) ctx.scale(1, -1);
+      // One low strip, so drawing it as a single path stays cheap.
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      for (let k = 0; k < count; k++) {
+        ctx.lineTo((k + 0.5) * tooth, -tall);
+        ctx.lineTo((k + 1) * tooth, 0);
+      }
+      ctx.closePath();
+      this.drawGlow(hazardHue, 0.9 * (1 + 0.8 * this.pulse), () => ctx.stroke());
+      const body = ctx.createLinearGradient(0, -tall, 0, 0);
+      body.addColorStop(0, '#05060a');
+      body.addColorStop(1, `hsl(${hazardHue} 90% 30%)`);
+      ctx.fillStyle = body;
+      ctx.fill();
+      ctx.strokeStyle = `hsl(${hazardHue} 100% 88%)`;
+      ctx.lineWidth = line * 0.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /** Golden rings in the gaps of a slalom. Like portals, they are flown through. */
+  private drawRings(view: GameView, { rings }: Decor, side: 'behind' | 'in front'): void {
+    const { ctx, unit } = this;
+    const from = side === 'behind' ? Math.PI / 2 : -Math.PI / 2;
+    for (let i = firstPast(rings, this.leftEdge); i < rings.length && rings[i].x <= this.rightEdge; i++) {
+      const x = this.screenX(rings[i].x);
+      const y = this.screenY(rings[i].y);
+      const isPassed = rings[i].x < view.x;
+      const arch = () => {
+        ctx.beginPath();
+        ctx.ellipse(x, y, unit * 0.42, unit * RING_HALF_HEIGHT, 0, from, from + Math.PI);
+        ctx.stroke();
+      };
+      ctx.lineCap = 'butt';
+      this.drawGlow(RING_HUE, isPassed ? 0.4 : 0.9 + 0.8 * this.pulse, arch);
+      ctx.globalAlpha = isPassed ? 0.35 : 0.9;
+      ctx.strokeStyle = `hsl(${RING_HUE} 100% 70%)`;
+      ctx.lineWidth = unit * 0.1;
+      arch();
+      ctx.globalAlpha = 1;
+    }
+  }
+
   /** Pillars of ship corridors. Where one meets the ground or ceiling, that is painted over it. */
   private drawPillars(view: GameView, decor: Decor): void {
     const { ctx, unit, hue, line } = this;
@@ -1083,7 +1157,7 @@ export class Renderer {
     }
   }
 
-  /** The slab over every ship and wave part, a mirror image of the ground. */
+  /** The slab over every part that is a corridor, a mirror image of the ground. */
   private drawCeilings(view: GameView): void {
     const { ctx, unit, hue, backPulse } = this;
     const { parts, timeline } = view.level;
@@ -1323,7 +1397,9 @@ export class Renderer {
     }
     if (view.flippedAt !== null) {
       const fade = pulseFade(view, { time: view.flippedAt });
-      if (fade > 0) this.drawRing(view.x, view.y + 0.5, 0.6, 2.4, GRAVITY_HUES[view.gravity], fade);
+      // The ball turns over all the time, so it makes less of a show of it.
+      const growth = view.mode === 'ball' ? 0.9 : 2.4;
+      if (fade > 0) this.drawRing(view.x, view.y + 0.5, 0.6, growth, GRAVITY_HUES[view.gravity], fade);
     }
     const portal = level.portals[firstPast(level.portals, view.x) - 1];
     if (!portal) return;
@@ -1597,6 +1673,40 @@ export class Renderer {
       ctx.lineTo(-0.3, 0.32);
       ctx.closePath();
     });
+    ctx.restore();
+  }
+
+  /** A gear with a star inside, which show how fast and which way it turns. */
+  private drawBall(view: GameView): void {
+    const { ctx, unit } = this;
+    ctx.save();
+    ctx.translate(this.screenX(view.x), this.screenY(view.y + 0.5));
+    ctx.scale(unit, unit);
+    ctx.rotate(view.rotation);
+    this.paintHull(view, () => {
+      ctx.beginPath();
+      for (let tooth = 0; tooth < BALL_TEETH; tooth++) {
+        const step = (Math.PI * 2) / BALL_TEETH;
+        for (const [share, radius] of [[0, BALL_CORE], [0.2, 0.5], [0.5, 0.5], [0.7, BALL_CORE]]) {
+          const angle = (tooth + share) * step;
+          ctx.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius);
+        }
+      }
+      ctx.closePath();
+    });
+    ctx.fillStyle = CUBE_DETAIL;
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.29, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    for (let point = 0; point < 8; point++) {
+      const angle = (point / 8) * Math.PI * 2;
+      const radius = point % 2 === 0 ? 0.26 : 0.09;
+      ctx.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius);
+    }
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
   }
 

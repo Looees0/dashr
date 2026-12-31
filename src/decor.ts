@@ -7,7 +7,8 @@
 import type { Level } from './levelGenerator.ts';
 import { BIOMES } from './palette.ts';
 import type { BlockPattern } from './palette.ts';
-import { firstPast, lowerBound } from './physics.ts';
+import { pathHeight } from './flightSections.ts';
+import { CEILING, firstPast, lowerBound, modeAt } from './physics.ts';
 import { hash01 } from './phrases.ts';
 import { positionAt } from './timeline.ts';
 
@@ -27,9 +28,16 @@ export interface Hanging {
   kind: 'chain' | 'conduit';
 }
 
+/** Shows the way through a gap; `x`, `y` is its centre. */
+export interface Ring {
+  x: number;
+  y: number;
+}
+
 export interface Decor {
   /** Sorted by x. */
   arrows: readonly Arrow[];
+  rings: readonly Ring[];
   hangings: readonly Hanging[];
   /** Pattern of everything from `x` on. */
   patterns: readonly { x: number; pattern: BlockPattern }[];
@@ -37,6 +45,9 @@ export interface Decor {
 
 /** Arrows come this long before what they announce. */
 const ARROW_LEAD = 0.32;
+/** The last of the arrows that lead up to a portal, and the time between them, in seconds. */
+const LEAD_IN = 0.2;
+const LEAD_IN_SPACING = 0.16;
 /** A deck that ends within this many seconds of a jump is left by that jump. */
 const JUMP_OFF = 0.1;
 /** Drops of fewer blocks than this need no arrow. */
@@ -50,12 +61,18 @@ const CHAIN_START = 18;
 const CONDUIT_SPACING = 4;
 
 export function planDecor(level: Level): Decor {
-  const { timeline, pieces, portals, blocks, roofs, route, gravity, parts, sections } = level;
+  const { timeline, pieces, portals, blocks, roofs, route, gravity, parts, sections, modes, beats, flightPath } = level;
   const at = (time: number) => positionAt(timeline, time);
   const arrows: Arrow[] = [];
+  const rings: Ring[] = [];
   const hangings: Hanging[] = [];
 
-  for (const { time, tall } of portals) arrows.push({ x: at(time - ARROW_LEAD), y: tall ? 4 : 2.4, direction: 'on' });
+  for (const { time, tall, clearFrom } of portals) {
+    // As many as fit into the quiet moment before it.
+    for (let lead = LEAD_IN; time - lead >= clearFrom; lead += LEAD_IN_SPACING) {
+      arrows.push({ x: at(time - lead), y: tall ? 4 : 2.4, direction: 'on' });
+    }
+  }
   const flips = route.filter(({ kind }) => kind === 'flip');
   gravity.forEach(({ x, gravity: direction }, i) => {
     const roof = roofs[firstPast(roofs, x, (item) => item.x1)];
@@ -65,18 +82,26 @@ export function planDecor(level: Level): Decor {
       direction: direction > 0 ? 'down' : 'up',
     });
   });
-  for (const { kind, start } of pieces) {
-    if (['bridge', 'pillars', 'orbs', 'pads', 'stairs'].includes(kind)) {
+  for (const { kind, mode, start, end } of pieces) {
+    if (['bridge', 'pillars', 'orbs', 'pads', 'stairs', 'launch', 'drops', 'corridor'].includes(kind)) {
       arrows.push({ x: at(start - ARROW_LEAD), y: 2.6, direction: 'up' });
+    } else if (mode === 'ball') {
+      const first = route.find(({ time }) => time >= start);
+      arrows.push({ x: at(start - ARROW_LEAD), y: CEILING / 2, direction: first?.to === 1 ? 'down' : 'up' });
+    } else if (kind === 'slalom') {
+      for (const beat of beats) if (beat >= start && beat <= end) rings.push({ x: at(beat), y: pathHeight(flightPath, beat) });
     }
   }
+  const isInDrops = (x: number) => pieces.some(({ kind, start, end }) => kind === 'drops' && x > at(start) && x < at(end));
   blocks.forEach(({ x1, top }, i) => {
+    // The ball doesn't run off anything.
+    if (modeAt(modes, x1) !== 'cube') return;
     // Only where the cube should run off the edge: past a jump, an arrow would lead into the pit.
     const jump = route[firstPast(route, x1, ({ time }) => at(time)) - 1];
     if (jump && x1 <= Math.max(at(jump.time + JUMP_OFF), at(jump.time) + 1.01)) return;
     const next = blocks[i + 1];
     const below = next?.x0 === x1 ? next.top : 0;
-    if (top - below >= MIN_DROP) arrows.push({ x: x1 + 1, y: top - 0.6, direction: 'down' });
+    if (top - below >= (isInDrops(x1) ? 1 : MIN_DROP)) arrows.push({ x: x1 + 1, y: top - 0.6, direction: 'down' });
   });
 
   for (const { x0, x1, top } of roofs) {
@@ -101,6 +126,7 @@ export function planDecor(level: Level): Decor {
   const byX = (a: { x: number }, b: { x: number }) => a.x - b.x;
   return {
     arrows: arrows.sort(byX),
+    rings,
     hangings: hangings.sort(byX),
     patterns: sections.map(({ kind, start }) => ({ x: at(start), pattern: BIOMES[kind].pattern })),
   };

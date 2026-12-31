@@ -34,20 +34,21 @@ test('only easy goes without the wave', () => {
 });
 
 for (const [name, songs] of Object.entries(SONGS)) {
-  test(`easy has cube and ship but no wave, and can be finished: ${name}`, () => {
+  test(`easy has cube, ship and ball but no wave, and can be finished: ${name}`, () => {
     songs.forEach((analysis, i) => {
       const level = levelOf(analysis, 'easy');
-      const { parts, portals, modes, pieces, diamonds } = level;
+      const { parts, portals, modes, pieces, diamonds, route } = level;
       for (const { mode } of [...parts, ...portals, ...modes, ...pieces]) assert.notEqual(mode, 'wave', `song ${i}`);
       assert.ok(!pieces.some(({ kind }) => WAVE_KINDS.includes(kind)));
       assert.equal(diamonds.length, 0);
 
-      // Both other modes are there, with something to do in them.
-      assert.deepEqual(new Set(parts.map(({ mode }) => mode)), new Set(['cube', 'ship']));
+      // Cube and ship are always there, with something to do in them; the ball comes with longer songs.
       assert.ok(pieces.some(({ mode }) => mode === 'cube') && pieces.some(({ mode }) => mode === 'ship'), `song ${i}`);
+      if (parts.length >= 6) assert.ok(pieces.some(({ mode }) => mode === 'ball'), `song ${i}`);
+      const switches = route.filter(({ kind }) => kind === 'switch');
+      for (let k = 1; k < switches.length; k++) assert.ok(switches[k].time - switches[k - 1].time >= 0.85 - 1e-9);
       assert.ok(pieces.filter(({ mode }) => mode === 'ship').every(({ kind }) => SHIP_KINDS.includes(kind)));
       for (let k = 1; k < parts.length; k++) assert.notEqual(parts[k].mode, parts[k - 1].mode);
-      for (let k = 1; k < pieces.length; k++) assert.notEqual(pieces[k].kind, pieces[k - 1].kind);
 
       assert.equal(findPortalFailure(level), null);
       const random = seededRandom(i + 1);

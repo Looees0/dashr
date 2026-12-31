@@ -359,9 +359,9 @@ export class GameEngine {
   }
 }
 
-/** Whether the player is on the ground with nothing to jump over or fly through just ahead. */
+/** Whether the player is on a surface with nothing to jump over or turn away from just ahead. */
 function isSafeSpot(player: PlayerState, step: number, level: Level): boolean {
-  if (player.mode !== 'cube' || !player.grounded) return false;
+  if (!player.grounded) return false; // Ships and waves never are.
   const scout = { ...player };
   const last = step + Math.round(SAFE_SECONDS / PHYSICS_DT);
   for (let i = step + 1; i <= last; i++) {

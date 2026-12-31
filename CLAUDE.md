@@ -1,92 +1,69 @@
 # CLAUDE.md
 
-## Project Overview
-Browser-based Geometry Dash-style rhythm game that deterministically generates playable levels from any user-uploaded MP3/WAV file.
-
-**Scope:** Desktop PC browsers only: no touch controls or mobile layouts. Songs always come from the player's own files; there are no built-in tracks.
-
-**Stack:** TypeScript (strict), Vite, HTML5 Canvas 2D, Web Audio API. No external game engines (Phaser/Pixi/Three) unless explicitly requested.
+Browser rhythm game (Geometry Dash style): turns any MP3/WAV into a deterministic, playable level.
+Desktop only (no touch), songs only from the player's files. Strict TypeScript, Vite, Canvas 2D, Web Audio. No game engines, no heavy dependencies.
 
 ## Commands
-- `npm run dev` — start Vite dev server
-- `npm run build` — typecheck and production build into `dist/`
-- `npm run preview` — serve `dist/` (the update check only runs in production builds)
-- `npm test` — full test suite (`tests/*.test.ts`, Node's own test runner)
-- `npx tsc --noEmit` — typecheck (run after every meaningful change)
+- `npm run dev`: dev server, port 5173
+- `npm run build`: typecheck + build into `dist/` (static site; deploy that folder at the domain root)
+- `npm run preview`: serve `dist/`, port 4173 (the update check only runs in production builds)
+- `npx tsc --noEmit`: typecheck, after every meaningful change
+- `npm test`: all tests; one file: `node --test tests/<name>.test.ts`
 
-## Module Architecture
-Keep concerns strictly separated.
+## File map (`src/`)
+Page
+- `main.ts`: wires everything: file loading, menu, settings, input, HUD, Level Complete, frame loop. No exports
+- `../index.html`, `style.css`: menu (`#setup`, `#options`, `#toggles`), `#hud`, `#complete`, `#update` banner (inside `#menu`, so never shown in a run)
+- `storage.ts`: localStorage settings, best runs per file hash. `Settings`, `DEFAULT_SETTINGS`, `SavedData`, `hashBytes`
+- `jumpInput.ts`: held jump keys/mouse merged into one state. `JumpInput`, `isJumpKey`
+- `score.ts`: score text. `describeScore`, `titleOf`
+- `updateChecker.ts`: polls `version.json`. `watchForUpdates`; build ID from `../vite.config.ts`, `__APP_VERSION__` in `globals.d.ts`
 
-**Page**
-- `index.html`, `src/style.css` — Menu, practice HUD, Level Complete screen and update banner. The banner sits inside `#menu`, so it can't show during a run.
-- `src/main.ts` — Wires the page together: file loading, menu, input, Level Complete screen, copy buttons and the frame loop.
-- `src/jumpInput.ts` — The set of held jump keys and buttons (Space, ↑, W, left mouse), merged into one held-or-not state. Cleared when the page loses focus and when a run starts.
-- `src/storage.ts` — Settings and best runs (percent and attempts) in localStorage, keyed by a hash of the file's contents.
-- `src/score.ts` — Puts a run into words for the Level Complete screen and Copy Score.
-- `src/updateChecker.ts` — Compares the deployed `version.json` with the running build, every minute and on returning to the page.
-- `src/globals.d.ts` — Declares `__APP_VERSION__`.
-- `vite.config.ts` — Build plugin that puts one build ID in both `dist/version.json` and the bundle (`__APP_VERSION__`).
+Audio
+- `audioAnalyzer.ts`: decoding, energy, onsets, passages. `decodeAndMeasure`, `detectBeats`, `findPassages`, `findDrops`, `AudioAnalysis`, `BeatEvent`
+- `audioClock.ts`: smoothed `currentTime`. `AudioClock`
+- `musicOutput.ts`: playback, offset, volume. `MusicOutput`, `scheduleStart`
+- `bassMeter.ts`: live bass as a 0..1 pulse. `BassMeter`, `BassPulse`
+- `waveform.ts`: menu song preview. `Waveform`, `measurePeaks`
 
-**Audio**
-- `src/audioAnalyzer.ts` — Offline decoding (`decodeAudioData`), windowed RMS energy, multi-band spectral flux onset detection (bass: 20–150 Hz, mid: 200–2000 Hz), and section/drop segmentation.
-- `src/audioClock.ts` — Smooths `audioContext.currentTime` between its coarse updates while staying locked to it.
-- `src/musicOutput.ts` — Playback scheduling, audio offset and volume.
-- `src/bassMeter.ts` — Live low-band energy as a 0..1 pulse.
-- `src/waveform.ts` — Song preview in the menu: overview, close-up and detected beats.
+Level generation
+- `difficulty.ts`: per-difficulty rules. `DIFFICULTY_SETTINGS`, `DifficultySettings`
+- `levelGenerator.ts`: builds and proves the level. `generateLevel`, `simulateRoute`, `findPortalFailure`, `Level`
+- `levelParts.ts`: song into parts with mode + speed. `planParts`, `timelineOf`
+- `songSections.ts`: intro/verse/buildup/drop/outro. `labelSections`
+- `phrases.ts`: 4-8 beat phrases, set-piece choice by section and history. `splitPhrases`, `PiecePicker`, `REPEAT_WINDOW`, `hash01`
+- `cubePieces.ts`: cube set-pieces. `CubeBuilder`, `MIN_SPIKE_SPACING`
+- `ballPieces.ts`: ball set-pieces, built around when each side is empty. `buildBallRun`, `crossingTime`, `BALL_ENTRY_SECONDS`
+- `flightSections.ts`: ship and wave set-pieces. `buildShipFlight`, `buildWaveFlight`, `pathHeight`
 
-**Level generation**
-- `src/difficulty.ts` — What each difficulty changes: onset sensitivity, speed, jump gaps, flight gaps and whether wave parts are allowed (not on Easy).
-- `src/levelGenerator.ts` — Deterministic level generation from analyzed beat events. Enforces playability constraints derived from physics constants.
-- `src/levelParts.ts` — Divides a song into parts, each with its own game mode and speed.
-- `src/songSections.ts` — Labels song sections as intro, verse, buildup, drop or outro.
-- `src/phrases.ts` — Splits beats into phrases of 4–8 and picks a set-piece for each: never the same kind twice in a row, deterministic.
-- `src/cubePieces.ts` — Cube set-pieces (spikes, stairs, bridge, pillars, orbs, pads, ceiling). Each plans its route first, then builds obstacles around it, and begins and ends on the ground with normal gravity.
-- `src/flightSections.ts` — Ship set-pieces (gates, curve, stalactites, saws) and wave set-pieces (zigzag, funnel, diamonds), built around a planned flight path.
+Game
+- `physics.ts`: constants, hitboxes, player step, obstacle types. `stepPlayer`, `createPlayer`, `SpikeBed`, `BALL_GRAVITY`, `T_AIR`, `D_JUMP`, `PHYSICS_DT`, `clamp`, `firstPast`
+- `timeline.ts`: x and speed from song time. `positionAt`, `speedAt`, `buildTimeline`
+- `gameEngine.ts`: fixed-step run state, checkpoints, death/restart. `GameEngine`, `GameView`, `HIT_STOP`, `RESTART_DELAY`
 
-**Game**
-- `src/physics.ts` — Physics constants, hitboxes and collisions, and the player step shared by the live game and the generator's playability check.
-- `src/timeline.ts` — Position as a pure function of song time, piecewise over speed portals.
-- `src/gameEngine.ts` — Fixed-timestep vertical physics, audio-locked horizontal progression, input buffering, practice checkpoints, and game state (playing, hit-stop, death, auto-restart, complete).
+Drawing
+- `renderer.ts`: all drawing, glow, shake, zoom, progress bar. `Renderer` (`render`, `setTrack`, `setReducedMotion`)
+- `camera.ts`: vertical camera, damped spring with a dead zone. `followCamera`, `Camera`
+- `palette.ts`: colors, block pattern and motif per section. `BIOMES`, `lookAt`
+- `blockArt.ts`: cached block tiles. `BlockTiles`
+- `decor.ts`: harmless arrows, slalom rings, chains, conduits. `planDecor`, `patternAt`
+- `particles.ts`: fixed-size pool. `ParticlePool`
 
-**Drawing**
-- `src/camera.ts` — Vertical camera: dead zone plus damped follow.
-- `src/renderer.ts` — High-FPS Canvas 2D rendering, parallax grid, layered neon glow, screen shake, and the progress bar.
-- `src/particles.ts` — Fixed-size particle pool.
-- `src/palette.ts` — Visual biome of each section kind (colors, block pattern, background motif) and the fades between them.
-- `src/blockArt.ts` — Block faces, painted once into cached tiles and repeated as pattern fills.
-- `src/decor.ts` — Plans non-lethal decoration (arrows, chains, energy lines). Invisible to the physics and the solver.
+## Tests (`tests/`)
+- `clearable-{easy,normal,hard,insane}`: every generated level can be finished (shared code and `randomSong` in `clearable.ts`)
+- `levelGenerator`, `setPieces`, `modes`, `allowWave`: layout rules, set-pieces, ship/wave, no wave on Easy
+- `ball`: ball physics and parts; `pacing`: density per section, quiet beat before portals, no repeats within `REPEAT_WINDOW`
+- `gameEngine`, `gravity` (also camera and sections), `practice`, `jumpInput`: play and input
+- `audioAnalyzer`, `audioClock`, `visuals` (palette, bass pulse, particles), `menu` (settings, storage, waveform), `score`, `update`
+- `synth.ts`: synthetic drums, `seededRandom`
 
-## Deployment
-Static site for Vercel or Cloudflare Pages: build command `npm run build`, output directory `dist`, served from the root of the domain. Every deployment gets a new build ID, and pages that are still open then offer to reload.
-
-## Non-Negotiable Invariants
-
-### 1. Audio-Locked Timeline
-- Horizontal position `playerX` MUST be derived from `audioContext.currentTime` (never accumulated with `+= speed * dt`). Frame drops must never desync obstacles from the beat.
-- When speed portals change `scrollSpeed`, integrate `playerX` piecewise over timestamp segments so position remains a pure function of audio time.
-
-### 2. Guaranteed Playability
-- Jump duration `t_air = 2 * v0 / gravity` and jump distance `d_jump = scrollSpeed * t_air` are single sources of truth shared between `gameEngine.ts` and `levelGenerator.ts`.
-- Never place two ground spikes closer than `1.15 * d_jump`. Dense beats must resolve into elevated block staircases, safe landing platforms at jump apex, or jump orbs/pads.
-
-### 3. Geometry Dash Game Feel
-- **Hold-to-jump:** Holding Space, ↑, W or LMB must immediately trigger the next jump on the first frame the cube touches ground.
-- **Fair hitboxes:** Spike collision boxes must be inset by ~35% relative to their rendered triangles.
-- **Cube rotation:** Rotate smoothly while airborne; snap cleanly to the nearest 90° on landing.
-- **Instant flow:** On death, run a brief hit-stop (~40ms) + particle burst, then auto-restart after `0.4s` with zero blocking Game Over modals.
-
-### 4. Performance (60–144 FPS Target)
-- **Do NOT use `ctx.shadowBlur` per object** inside the main render loop — it tanks Canvas 2D frame times. Simulate neon glow using layered strokes (wide low-alpha outer stroke + crisp bright core) and `globalCompositeOperation = 'lighter'` batched by layer/color.
-- Cull off-screen entities before drawing (only iterate objects within `[cameraX - margin, cameraX + viewportWidth + margin]`).
-- Reuse particle/trail objects or cap array sizes to avoid GC spikes during gameplay.
-- Keep `AnalyserNode` FFT buffers pre-allocated (`Uint8Array` created once, reused every frame).
-
-## Visual Conventions
-- Dark high-contrast neon palette that transitions smoothly on high-energy track sections (e.g. cyan → magenta → lime → orange).
-- Background geometric grid scrolls at `0.25x` parallax and pulses brightness/scale subtly with real-time low-band audio energy.
-- World-space feedback over cluttered HUD: render "Attempt N" in world space at spawn; keep HUD minimal (top progress bar + percentage).
-
-## Working Rules
-- Preserve deterministic level generation: the same audio file + difficulty setting should always produce the same level layout.
-- Prefer pure, testable math helpers for physics, collision, and audio analysis.
-- Do not introduce heavy dependencies when a small, focused TypeScript module suffices.
+## Invariants
+1. **Audio-locked:** `playerX` is a pure function of audio time (`positionAt`), piecewise over speed portals. Never accumulate `speed * dt`.
+2. **Shared physics:** engine and generator both use `stepPlayer`, `T_AIR` and `D_JUMP` from `physics.ts`. Never duplicate these numbers.
+3. **Playable:** ground spikes at least `1.15 * d_jump` apart at the local speed. Dense beats become stairs, platforms, orbs or pads. Spike beds (`beds`) are only for ball parts, where they are avoided by changing sides.
+4. **Deterministic:** same file + difficulty = same level. No `Math.random` outside decoration; use `hash01`.
+5. **Difficulty** differences live only in `DIFFICULTY_SETTINGS`. Easy has `allowWave: false`: no wave parts, ever. Its ball parts are wide-spaced (`ballGap`) and have no spiked walls.
+6. **Fair hitboxes:** spike hitboxes are inset ~35% from the drawn triangle.
+7. **Feel:** holding jump relaunches on the first grounded frame; rotation snaps to 90° on landing; death = ~40 ms hit-stop, then auto-restart after 0.4 s, no modal.
+8. **Performance (60-144 FPS):** no `ctx.shadowBlur` per object (use `drawGlow`), cull off-screen objects, reuse particle, trail and FFT buffers.
+9. **Comfort:** the background stays dimmer and less saturated than hazards and only gets `backPulse`, never the full `pulse`. Bass zoom stays under 0.5%. `reducedMotion` turns off zoom, shake, pulses, grid, motifs, motes and decor; new effects must respect it.

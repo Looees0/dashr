@@ -39,7 +39,8 @@ export function testDifficulty(difficulty: Difficulty): void {
         const failure = simulateRoute(level, (i) => (errors[i] ??= (random() - 0.5) * 0.08));
         assert.equal(failure, null, `${difficulty}, seed ${seed} fails at ${failure}`);
       }
-      const { spikes, timeline, route } = level;
+      const { spikes, timeline, route, parts, pieces } = level;
+      assert.ok(rules.allowWave || ![...parts, ...pieces].some(({ mode }) => mode === 'wave'), `seed ${seed} has a wave`);
       for (let i = 1; i < spikes.length; i++) {
         const slowest = Math.min(...timeline.filter((s) => s.x < spikes[i].x).slice(-2).map((s) => s.speed));
         const gap = spikes[i].x - spikes[i - 1].x;

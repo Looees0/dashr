@@ -19,7 +19,7 @@ import {
   T_AIR,
   clamp,
 } from './physics.ts';
-import type { Block, GravityPortal, Orb, OrbKind, Pad, PadKind, Pit, Roof, Spike } from './physics.ts';
+import type { Block, Gravity, GravityPortal, Orb, OrbKind, Pad, PadKind, Pit, Roof, Spike, SpikeBed } from './physics.ts';
 import { hash01 } from './phrases.ts';
 import type { CubePiece, Phrase } from './phrases.ts';
 
@@ -51,25 +51,36 @@ const ORB_GAP = 0.36;
 const ORB_MAX_CLIMB = 4;
 const ORB_MAX_FALL = 16.5;
 const MAX_CHAIN = 4;
+/**
+ * The same for the first orb after a pad. The long, high arc is easier to read, and
+ * without a press to start it there is one error fewer.
+ */
+const PAD_ORB = { gap: 0.44, maxClimb: 6, maxFall: 18, maxChain: 2 } as const;
 /** Room to spare, in blocks, at every orb and deck edge after the worst possible presses. */
 const ORB_SPARE = 0.1;
+
+/** Blocks between the two decks of a corridor: just over a jump. */
+const CORRIDOR_HEIGHT = 4;
 
 /** Undisturbed time after a gravity portal, however it is entered. */
 const FLIP_CLEAR_AFTER = 0.75;
 /** Blocks of footing past a gravity portal on both sides, for cubes that are in the air. */
 const FLIP_MARGIN = 1.5;
 
-export type JumpKind = 'spike' | 'step' | 'pad' | 'orb' | 'flip';
+export type JumpKind = 'spike' | 'step' | 'pad' | 'orb' | 'flip' | 'switch';
 
 export interface PlannedJump {
   time: number;
   /** Pads and flips (gravity portals) need no press. An orb is pressed in mid-air. */
   kind: JumpKind;
+  /** For the ball's changes of side ('switch'): which way it falls from then on. */
+  to?: Gravity;
 }
 
-/** Everything placed so far, in every cube part of the level. */
+/** Everything placed so far, in every cube and ball part of the level. */
 export interface CubeCourse {
   spikes: Spike[];
+  beds: SpikeBed[];
   blocks: Block[];
   roofs: Roof[];
   pits: Pit[];
@@ -82,7 +93,7 @@ export interface CubeCourse {
 }
 
 export function emptyCourse(): CubeCourse {
-  return { spikes: [], blocks: [], roofs: [], pits: [], gravity: [], pads: [], orbs: [], route: [], touchdowns: [] };
+  return { spikes: [], beds: [], blocks: [], roofs: [], pits: [], gravity: [], pads: [], orbs: [], route: [], touchdowns: [] };
 }
 
 /** Seconds from take-off until landing `rise` blocks higher (negative = lower). */
@@ -91,8 +102,8 @@ export function flightTime(rise: number, velocity: number = JUMP_VELOCITY): numb
 }
 
 /** Seconds to fall `drop` blocks, optionally with a push. */
-export function fallTime(drop: number, push = 0): number {
-  return (Math.sqrt(push ** 2 + 2 * GRAVITY * drop) - push) / GRAVITY;
+export function fallTime(drop: number, push = 0, gravity = GRAVITY): number {
+  return (Math.sqrt(push ** 2 + 2 * gravity * drop) - push) / gravity;
 }
 
 /** Height gained `time` seconds after moving up at `velocity`. */
@@ -101,19 +112,23 @@ function climbed(velocity: number, time: number): number {
 }
 
 /** How well each piece suits a phrase; 0 means not at all. */
-export function cubeFitness(phrase: Phrase, allowsFills: boolean, isWarmUp: boolean): Record<CubePiece, number> {
-  const { pulses, beats, energy } = phrase;
+export function cubeFitness(phrase: Phrase, allowsFills: boolean): Record<CubePiece, number> {
+  const { pulses, beats, energy, isGentle } = phrase;
   const bassShare = pulses.filter((beat) => beat.isBass).length / pulses.length;
   const meanGap = (pulses[pulses.length - 1].time - pulses[0].time) / Math.max(1, pulses.length - 1);
   const fills = Math.min(1, (beats.length - pulses.length) / pulses.length);
   return {
-    spikes: 0.5 + 0.4 * bassShare - 0.2 * energy,
+    spikes: 0.8 + 0.4 * bassShare - 0.2 * energy,
     stairs: 0.8 + 0.2 * (1 - energy),
     bridge: 1.3,
     pillars: meanGap < 0.8 ? 1.4 : 1.1,
-    orbs: allowsFills && !isWarmUp ? 1.1 + 0.5 * fills : 0,
-    pads: isWarmUp ? 0 : 1.1 + 0.3 * energy,
-    ceiling: isWarmUp ? 0 : 1 + 0.5 * energy,
+    orbs: allowsFills && !isGentle ? 1.1 + 0.5 * fills : 0,
+    pads: isGentle ? 0 : 1.1 + 0.3 * energy,
+    ceiling: isGentle ? 0 : 1 + 0.5 * energy,
+    launch: allowsFills && !isGentle ? 1.2 + 0.4 * fills : 0,
+    // Kicks and snares in turn give drops of different sizes.
+    drops: 1 + 0.4 * (1 - Math.abs(2 * bassShare - 1)),
+    corridor: 1.2,
   };
 }
 
@@ -199,11 +214,17 @@ export class CubeBuilder {
     return this.finish();
   }
 
-  /** A mountain: a step up on each beat, then a step down on each beat. */
+  /**
+   * A mountain: a step up on each beat, then a step down on each beat. Its slopes differ:
+   * even, a long climb that ends in a cliff, or a quick climb with a long way down. In a
+   * buildup it is always the long climb, for as long as there is time to come down again.
+   */
   private stairs(): boolean {
-    const { pulses } = this.phrase;
+    const { pulses, seed, section } = this.phrase;
     const last = pulses.length - 1;
-    const peak = clamp(Math.ceil(last / 2), 2, 4);
+    const shape = section === 'buildup' ? 1 : hash01(seed, 10);
+    const share = shape < 0.4 ? 0.5 : shape < 0.7 ? 0.35 : 1;
+    const peak = clamp(Math.ceil(last * share), 2, share === 1 ? 5 : 4);
     let hasPeaked = false;
     for (let i = 0; i < last; i++) {
       const { time } = pulses[i];
@@ -231,7 +252,7 @@ export class CubeBuilder {
   private bridge(): boolean {
     const { pulses, seed } = this.phrase;
     const last = pulses.length - 1;
-    const target = clamp(last - 3, 3, MAX_HEIGHT);
+    const target = Math.max(3, clamp(last - 3, 3, MAX_HEIGHT) - Math.floor(hash01(seed, 19) * 3));
     let gaps = 0;
     for (let i = 0; i < last; i++) {
       const { time } = pulses[i];
@@ -288,16 +309,121 @@ export class CubeBuilder {
         this.openPit(time);
         this.closeSurface(this.at(time + EDGE));
         this.course.route.push({ time, kind: 'step' });
-        for (const { time: orbTime, y, kind } of chain.links) this.placeOrb(orbTime, y, kind);
-        const { time: from, kind } = chain.links[chain.links.length - 1];
-        this.openSurface(this.at(from + ORB_VELOCITY[kind] / GRAVITY), chain.height, false);
-        this.landedAt = chain.landing;
+        this.followChain(chain);
         count += chain.links.length;
       } else if (count > 0 && this.canEndFrom(time + T_AIR, this.height)) {
         this.leap(time, 0);
       }
     }
     return count >= 2 && this.finish();
+  }
+
+  /** Pads that throw the cube at a ring in mid-air, which carries it on to a high deck. */
+  private launch(): boolean {
+    if (!this.allowsFills) return false;
+    const { pulses, beats, seed } = this.phrase;
+    let count = 0;
+    for (const beat of beats) {
+      const { time } = beat;
+      if (time < this.landedAt + RUN_OFF_FOOTING) continue;
+      const kinds = hash01(seed, 130 + count) < 0.65 ? (['yellow', 'pink'] as const) : (['pink', 'yellow'] as const);
+      let kind: PadKind | undefined;
+      let chain: Chain | null = null;
+      for (kind of kinds) {
+        chain = this.findChain(time, kind);
+        if (chain) break;
+      }
+      if (kind && chain) {
+        this.placePad(time, kind);
+        this.followChain(chain);
+        count++;
+      } else if (count > 0 && pulses.includes(beat) && this.canEndFrom(time + T_AIR, this.height)) {
+        // Something to do up there until the next pad.
+        if (hash01(seed, 140 + count) < 0.5) this.hopSpike(time);
+        else this.leap(time, 0);
+      }
+    }
+    return count > 0 && this.finish();
+  }
+
+  /** Quickly up, then down from ledge to ledge: a big drop lands on each kick, a small one on each snare. */
+  private drops(): boolean {
+    const { pulses, seed, isGentle } = this.phrase;
+    const last = pulses.length - 1;
+    const usesPads = !isGentle && hash01(seed, 150) < 0.65;
+    const top = usesPads ? (last >= 5 ? 6 : 3) : clamp(Math.floor(last / 2), 2, 4);
+    let isClimbing = true;
+    let tiers = 0;
+    for (let i = 0; i < last; i++) {
+      const { time, isBass } = pulses[i];
+      if (isClimbing && this.height < top) {
+        const rise = usesPads ? 3 : 1;
+        const landing = time + flightTime(rise, usesPads ? PAD_VELOCITY.yellow : JUMP_VELOCITY);
+        if (!this.isReady(time) || (usesPads && time < this.landedAt + RUN_OFF_FOOTING)) continue;
+        if (this.canEndFrom(landing, this.height + rise)) {
+          if (usesPads) this.usePad(time, 'yellow', rise);
+          else this.leap(time, 1, { joined: true, solid: true });
+          continue;
+        }
+      }
+      isClimbing = false;
+      if (this.height === 0) return false;
+      const canHop = tiers > 0 && this.isReady(time) && this.canEndFrom(time + T_AIR, this.height);
+      if (canHop && hash01(seed, 151 + i) < 0.35) {
+        this.hopSpike(time);
+        continue;
+      }
+      // Kicks fall further than snares, as long as there is a ledge left for the next beat.
+      const lower = this.height - (isBass ? 2 : 1) >= 1 ? this.height - (isBass ? 2 : 1) : this.height - 1;
+      if (lower < 1 || !this.canDropBy(time, lower) || !this.canEndFrom(time, lower)) continue;
+      this.openPitAt(this.at(time - fallTime(this.height - lower)) - 0.5);
+      this.runOff(time, lower);
+      tiers++;
+    }
+    return tiers > 0 && this.finish();
+  }
+
+  /** Two decks, one above the other. The way is between them, over spikes, gaps and steps. */
+  private corridor(): boolean {
+    const { pulses, seed } = this.phrase;
+    const { roofs } = this.course;
+    const last = pulses.length - 1;
+    let count = 0;
+    /** The upper deck follows the lower one, from `x0` on. */
+    const roofOver = (x0: number, height: number) => {
+      const before = roofs[roofs.length - 1];
+      if (count > 0) before.x1 = x0;
+      roofs.push({ x0, x1: Infinity, bottom: height + CORRIDOR_HEIGHT, top: height + CORRIDOR_HEIGHT + 1 });
+    };
+    for (let i = 0; i < last; i++) {
+      const { time } = pulses[i];
+      if (!this.isReady(time)) continue;
+      if (this.height === 0) {
+        if (!this.canEndFrom(time + flightTime(1), 1)) return false;
+        this.leap(time, 1, { joined: true, solid: true });
+        roofOver(this.at(time + T_AIR / 2), 1);
+        count++;
+        continue;
+      }
+      const roll = hash01(seed, 160 + i);
+      if (roll < 0.4 && this.canEndFrom(time + T_AIR, this.height)) {
+        this.hopSpike(time);
+        count++;
+        continue;
+      }
+      const rise = this.pickRise(roll < 0.7 ? [1, -1, 0] : [-1, 0, 1], pulses[i + 1].time, time, 0, 1, 3);
+      if (rise === null) continue;
+      this.openPit(time);
+      this.leap(time, rise);
+      // Up there must be room for the jump, so it rises before the cube does and sinks after it.
+      if (rise > 0) roofOver(this.at(time), this.height);
+      else if (rise < 0) roofOver(this.at(this.landedAt), this.height);
+      count++;
+    }
+    if (count < 3 || !this.finish()) return false;
+    const { blocks } = this.course;
+    roofs[roofs.length - 1].x1 = blocks[blocks.length - 1].x1;
+    return true;
   }
 
   /** Thrown up from deck to deck: yellow pads for height, pink ones for quick bounces. */
@@ -318,10 +444,12 @@ export class CubeBuilder {
         }
       }
       if (count === 0) return false;
-      const rise = [1, 0, -1][Math.floor(hash01(seed, 80 + count) * 3)];
-      const height = this.height + rise;
-      if (height > MAX_HEIGHT || height < 2) continue;
-      if (!this.canEndFrom(time + flightTime(rise, PAD_VELOCITY.pink), height)) continue;
+      const turn = Math.floor(hash01(seed, 80 + count) * 3);
+      const rise = [1, 0, -1].map((_, i, all) => all[(i + turn) % 3]).find((option) => {
+        const height = this.height + option;
+        return height >= 2 && height <= MAX_HEIGHT && this.canEndFrom(time + flightTime(option, PAD_VELOCITY.pink), height);
+      });
+      if (rise === undefined) continue;
       this.usePad(time, 'pink', rise);
       count++;
       pinks++;
@@ -471,12 +599,16 @@ export class CubeBuilder {
     if (this.phrase.pulses.some(({ time }) => time === landing)) this.course.touchdowns.push(landing);
   }
 
-  private usePad(time: number, kind: PadKind, rise: number): void {
+  private placePad(time: number, kind: PadKind): void {
     const x = this.at(time) + PAD_HALF_WIDTH;
     this.openPitAt(x + PAD_HALF_WIDTH);
     this.closeSurface(x + PAD_HALF_WIDTH);
     this.course.pads.push({ x, y: this.height, kind });
     this.course.route.push({ time, kind: 'pad' });
+  }
+
+  private usePad(time: number, kind: PadKind, rise: number): void {
+    this.placePad(time, kind);
     const landing = time + flightTime(rise, PAD_VELOCITY[kind]);
     this.openSurface(this.at(landing - EDGE), this.height + rise, false);
     this.landedAt = landing;
@@ -539,11 +671,19 @@ export class CubeBuilder {
 
   // Orbs ----------------------------------------------------------------------
 
+  /** Places a chain's orbs, and the deck it comes down on. */
+  private followChain({ links, height, landing }: Chain): void {
+    for (const { time, y, kind } of links) this.placeOrb(time, y, kind);
+    const { time, kind } = links[links.length - 1];
+    this.openSurface(this.at(time + ORB_VELOCITY[kind] / GRAVITY), height, false);
+    this.landedAt = landing;
+  }
+
   /**
-   * The longest chain of orbs on the beats after a jump at `start`: at each beat the
-   * flight so far says how high the ring must be, and its colour decides what follows.
+   * The longest chain of orbs on the beats after a jump, or a pad, at `start`: at each beat
+   * the flight so far says how high the ring must be, and its colour decides what follows.
    */
-  private findChain(start: number): Chain | null {
+  private findChain(start: number, pad?: PadKind): Chain | null {
     const { beats, seed } = this.phrase;
     const from = this.height;
     let best: Chain | null = null;
@@ -554,33 +694,35 @@ export class CubeBuilder {
       if (links.length > 0) {
         const mixed = links.some(({ kind }) => kind !== links[0].kind);
         const score = links.length + (mixed ? 0.5 : 0);
-        const end = score > bestScore ? this.landChain(start, links) : null;
+        const end = score > bestScore ? this.landChain(start, links, pad) : null;
         if (end) {
           best = end;
           bestScore = score;
         }
       }
-      if (links.length === MAX_CHAIN) return;
+      if (links.length === (pad ? PAD_ORB.maxChain : MAX_CHAIN)) return;
+      const isFromPad = pad !== undefined && links.length === 0;
       for (const beat of beats) {
         const wait = beat.time - time;
         if (wait < FILL_GAP) continue;
-        if (wait > ORB_GAP) break;
+        if (wait > (isFromPad ? PAD_ORB.gap : ORB_GAP)) break;
         const speed = velocity - GRAVITY * wait;
         const height = y + climbed(velocity, wait);
-        if (speed > ORB_MAX_CLIMB || speed < -ORB_MAX_FALL) continue;
+        if (speed > (isFromPad ? PAD_ORB.maxClimb : ORB_MAX_CLIMB)) continue;
+        if (speed < -(isFromPad ? PAD_ORB.maxFall : ORB_MAX_FALL)) continue;
         if (height < from + 0.8 || height > MAX_HEIGHT) continue;
         for (const kind of kinds) {
           search(beat.time, height, ORB_VELOCITY[kind], [...links, { time: beat.time, y: height, kind }]);
         }
       }
     };
-    search(start, from, JUMP_VELOCITY, []);
+    search(start, from, pad ? PAD_VELOCITY[pad] : JUMP_VELOCITY, []);
     return best;
   }
 
   /** Finds the highest deck that the flight from the last orb surely clears the edge of. */
-  private landChain(start: number, links: Link[]): Chain | null {
-    const lowest = lowestApex(start, this.height, links);
+  private landChain(start: number, links: Link[], pad?: PadKind): Chain | null {
+    const lowest = lowestApex(start, this.height, links, pad);
     if (lowest === null) return null;
     const { time, y, kind } = links[links.length - 1];
     for (let height = Math.min(MAX_HEIGHT, Math.floor(lowest - ORB_SPARE)); height >= 1; height--) {
@@ -599,15 +741,15 @@ export class CubeBuilder {
 /**
  * Being early for one orb and late for the next adds up to a different height at the
  * one after. Tries every combination of the largest errors: returns the lowest top of the
- * last arc, or null if some orb could be out of reach.
+ * last arc, or null if some orb could be out of reach. Pads are never early or late.
  */
-function lowestApex(start: number, height: number, links: readonly Link[]): number | null {
+function lowestApex(start: number, height: number, links: readonly Link[], pad?: PadKind): number | null {
   let lowest = Infinity;
   for (let errors = 0; errors < 2 ** (links.length + 1); errors++) {
     const errorAt = (press: number) => (errors & (1 << press) ? TIMING_ERROR : -TIMING_ERROR);
-    let time = start + errorAt(0);
+    let time = pad ? start : start + errorAt(0);
     let y = height;
-    let velocity: number = JUMP_VELOCITY;
+    let velocity: number = pad ? PAD_VELOCITY[pad] : JUMP_VELOCITY;
     for (let i = 0; i < links.length; i++) {
       const pressedAt = links[i].time + errorAt(i + 1);
       y += climbed(velocity, pressedAt - time);

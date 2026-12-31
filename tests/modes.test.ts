@@ -76,7 +76,7 @@ test('portals sit on the drops, in the mode and speed of the part they open', ()
     assert.equal(modeAt(level.modes, portal.x), portal.mode);
     assert.equal(speedAt(level.timeline, portal.time), portal.speed * SCROLL_SPEED);
   }
-  assert.deepEqual(new Set(level.parts.map((part) => part.mode)), new Set(['cube', 'ship', 'wave']));
+  assert.deepEqual(new Set(level.parts.map((part) => part.mode)), new Set(['cube', 'ship', 'wave', 'ball']));
   assert.deepEqual(new Set(level.parts.map((part) => part.speed)), new Set([1, 1.5, 2]));
   assert.deepEqual([level.parts[0].mode, level.parts[0].speed], ['cube', 1]);
   assert.ok(level.pads.length > 0 && level.orbs.length > 0 && level.tunnels.length > 0);
@@ -103,7 +103,7 @@ test('parts cover the song without gaps, however it is built', () => {
 });
 
 test('every mode, at every speed and in every order, can be finished from any portal entry', () => {
-  const modes: Mode[] = ['cube', 'ship', 'wave'];
+  const modes: Mode[] = ['cube', 'ship', 'wave', 'ball'];
   const speeds = [1, 1.5, 2] as const;
   for (let seed = 1; seed <= 60; seed++) {
     const random = seededRandom(seed);

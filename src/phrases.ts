@@ -6,6 +6,7 @@
  */
 
 import type { Mode } from './physics.ts';
+import type { SectionKind } from './songSections.ts';
 
 export interface Beat {
   time: number;
@@ -13,13 +14,18 @@ export interface Beat {
   strength: number;
 }
 
-export const CUBE_PIECES = ['spikes', 'stairs', 'bridge', 'pillars', 'orbs', 'pads', 'ceiling'] as const;
-export const SHIP_PIECES = ['gates', 'curve', 'stalactites', 'saws'] as const;
-export const WAVE_PIECES = ['zigzag', 'funnel', 'diamonds'] as const;
+// Each mode needs more kinds than REPEAT_WINDOW, or some phrases would have to stay empty.
+export const CUBE_PIECES = [
+  'spikes', 'stairs', 'bridge', 'pillars', 'orbs', 'pads', 'ceiling', 'launch', 'drops', 'corridor',
+] as const;
+export const SHIP_PIECES = ['gates', 'curve', 'stalactites', 'saws', 'slalom', 'islands'] as const;
+export const WAVE_PIECES = ['zigzag', 'funnel', 'diamonds', 'swell', 'flare'] as const;
+export const BALL_PIECES = ['lanes', 'platforms', 'beds', 'crushers', 'terraces'] as const;
 export type CubePiece = (typeof CUBE_PIECES)[number];
 export type ShipPiece = (typeof SHIP_PIECES)[number];
 export type WavePiece = (typeof WAVE_PIECES)[number];
-export type PieceKind = CubePiece | ShipPiece | WavePiece;
+export type BallPiece = (typeof BALL_PIECES)[number];
+export type PieceKind = CubePiece | ShipPiece | WavePiece | BallPiece;
 
 /** One set-piece of the finished level. */
 export interface SetPiece {
@@ -33,12 +39,16 @@ export interface SetPiece {
 export interface Phrase {
   /** The beats to move on: 4 to 8 of them, far enough apart, unless the part is too short. */
   pulses: readonly Beat[];
-  /** Every beat from the first pulse to the last, including fast fills in between. */
+  /** Every beat from the first pulse to the last, including fast fills in between unless the pace is relaxed. */
   beats: readonly Beat[];
   /** The next phrase, or the end of the part, begins here. */
   until: number;
   /** 0..1 loudness of the song. */
   energy: number;
+  /** The section of the song that it belongs to. */
+  section: SectionKind;
+  /** Whether it is part of an opening or an ending, which stay simple. */
+  isGentle: boolean;
   /** For choices that should differ between phrases. */
   seed: number;
 }
@@ -83,15 +93,32 @@ export function hash01(a: number, b: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32;
 }
 
-/** How much an archetype used `age` picks ago is held back. The latest one is out entirely. */
+/** An archetype is out until this many other pieces have come after it. */
+export const REPEAT_WINDOW = 3;
+/** How much an archetype used `age` picks ago is held back, once it is allowed again. */
 const COOLDOWN = 1.4;
 const JITTER = 0.5;
+
+/** What fits the mood of each section, on top of how well a piece fits the beats. */
+const TASTE: Readonly<Record<SectionKind, Partial<Record<PieceKind, number>>>> = {
+  intro: { spikes: 0.5, stairs: 0.3, gates: 0.3, beds: 0.3 },
+  verse: { corridor: 0.2, bridge: 0.1, curve: 0.2, terraces: 0.2 },
+  // Climbing and tightening.
+  buildup: { stairs: 1, pads: 0.6, bridge: 0.4, launch: 0.3, drops: -0.6, funnel: 0.6, slalom: 0.4, terraces: 0.5 },
+  // Several elements at once.
+  drop: {
+    launch: 0.6, ceiling: 0.4, orbs: 0.4, drops: 0.3, corridor: 0.2,
+    slalom: 0.3, islands: 0.3, stalactites: 0.2, gates: 0.2,
+    crushers: 0.3, platforms: 0.2, lanes: 0.2, beds: 0.2, terraces: 0.2,
+  },
+  outro: { drops: 0.5, stairs: 0.3, spikes: 0.3, curve: 0.3, beds: 0.3 },
+};
 
 /** Set-pieces that turned out not to be playable, by phrase. */
 export type Bans = ReadonlySet<string>;
 export const banKey = (time: number, kind: PieceKind) => `${time}:${kind}`;
 
-/** Ranks archetypes for each phrase. One of a kind never follows another, in any mode. */
+/** Ranks archetypes for each phrase. None comes back within REPEAT_WINDOW pieces, in any mode. */
 export class PiecePicker {
   readonly pieces: SetPiece[] = [];
   private readonly bans: Bans;
@@ -106,10 +133,11 @@ export class PiecePicker {
     const start = phrase.pulses[0].time;
     return (Object.keys(fitness) as K[])
       .map((kind, i) => {
-        const age = pieces.length - pieces.findLastIndex((piece) => piece.kind === kind);
-        const isAllowed = fitness[kind] > 0 && (age > 1 || pieces.length === 0) && !bans.has(banKey(start, kind));
-        const used = age <= pieces.length;
-        const score = fitness[kind] - (used ? COOLDOWN / age : 0) + JITTER * hash01(phrase.seed, i);
+        const latest = pieces.findLastIndex((piece) => piece.kind === kind);
+        const age = latest < 0 ? Infinity : pieces.length - latest;
+        const isAllowed = fitness[kind] > 0 && age > REPEAT_WINDOW && !bans.has(banKey(start, kind));
+        const taste = TASTE[phrase.section][kind] ?? 0;
+        const score = fitness[kind] + taste - COOLDOWN / age + JITTER * hash01(phrase.seed, i);
         return { kind, isAllowed, score };
       })
       .filter(({ isAllowed }) => isAllowed)

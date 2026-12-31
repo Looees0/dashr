@@ -20,17 +20,22 @@ export interface LevelPart {
 
 /** Shorter passages than this are absorbed by the one before. */
 const MIN_PART_SECONDS = 7;
-/** Longer passages than this are split into parts of about TARGET_PART_SECONDS. */
-const MAX_PART_SECONDS = 26;
-const TARGET_PART_SECONDS = 16;
-/** How far a split may move from an even division to where the music changes. */
+/** Passages longer than `max` are split into parts of about `target` seconds: drops change more often. */
+const PART_SECONDS = {
+  calm: { max: 26, target: 16 },
+  high: { max: 18, target: 11 },
+} as const;
+/** How far a split may move from an even division to where the music changes: in seconds, and as a share of a part. */
 const SPLIT_SEARCH_SECONDS = 4;
+const SPLIT_SEARCH_SHARE = 0.25;
 
 /** Which modes suit a passage, best first, for when they have been used equally often. */
 const PREFERRED: Record<'calm' | 'high', readonly Mode[]> = {
-  calm: ['ship', 'cube'],
-  high: ['wave', 'ship', 'cube'],
+  calm: ['ship', 'ball', 'cube'],
+  high: ['wave', 'ship', 'ball', 'cube'],
 };
+
+const UNUSED: Readonly<Record<Mode, number>> = { cube: 0, ship: 0, wave: 0, ball: 0 };
 
 /** Takes the difficulty's settings because not every difficulty uses every mode. */
 export function planParts(analysis: AudioAnalysis, { allowWave }: Pick<DifficultySettings, 'allowWave'>): LevelPart[] {
@@ -38,13 +43,16 @@ export function planParts(analysis: AudioAnalysis, { allowWave }: Pick<Difficult
 
   // Calm and high passages rotate through their modes separately, so that both get
   // to use all of them.
-  const uses = { calm: { cube: 0, ship: 0, wave: 0 }, high: { cube: 0, ship: 0, wave: 0 } };
+  const uses = { calm: { ...UNUSED }, high: { ...UNUSED } };
   let mode: Mode = 'cube';
   const modes = passages.map(({ high }, i) => {
     const kind = high ? 'high' : 'calm';
     // Every level opens as an ordinary cube; after that no mode comes twice in a row.
     if (i > 0) {
-      mode = PREFERRED[kind]
+      // Buildups are for the cube, whose stairs and pads can climb towards the drop.
+      const isBuildup = !high && passages[i + 1]?.high;
+      if (isBuildup && mode !== 'cube') mode = 'cube';
+      else mode = PREFERRED[kind]
         .filter((option) => option !== mode && (allowWave || option !== 'wave'))
         .reduce((best, option) => (uses[kind][option] < uses[kind][best] ? option : best));
     }
@@ -97,11 +105,13 @@ function mergeShort(passages: readonly Passage[]): Passage[] {
 function splitLong(passages: readonly Passage[], analysis: AudioAnalysis): Passage[] {
   return passages.flatMap(({ start, end, high }) => {
     const length = end - start;
-    const count = length > MAX_PART_SECONDS ? Math.round(length / TARGET_PART_SECONDS) : 1;
+    const { max, target } = PART_SECONDS[high ? 'high' : 'calm'];
+    const count = length > max ? Math.round(length / target) : 1;
+    const reach = Math.min(SPLIT_SEARCH_SECONDS, (SPLIT_SEARCH_SHARE * length) / count);
     const pieces: Passage[] = [];
     let from = start;
     for (let i = 1; i < count; i++) {
-      const split = findSplit(analysis, start + (length * i) / count);
+      const split = findSplit(analysis, start + (length * i) / count, reach);
       pieces.push({ start: from, end: split, high });
       from = split;
     }
@@ -110,13 +120,13 @@ function splitLong(passages: readonly Passage[], analysis: AudioAnalysis): Passa
   });
 }
 
-/** The bass hit nearest to where the energy changes most around `target`. */
-function findSplit({ sections, events }: AudioAnalysis, target: number): number {
+/** The bass hit nearest to where the energy changes most, up to `reach` seconds from `target`. */
+function findSplit({ sections, events }: AudioAnalysis, target: number, reach: number): number {
   let best = target;
   let bestChange = -Infinity;
   for (const { start, energy } of sections) {
     const distance = Math.abs(start - target);
-    if (distance > SPLIT_SEARCH_SECONDS || start === 0) continue;
+    if (distance > reach || start === 0) continue;
     // The small penalty keeps splits even where the music doesn't change at all.
     const change = Math.abs(energy - energyAt(sections, start - 0.01)) - 0.005 * distance;
     if (change > bestChange) {

@@ -80,33 +80,45 @@ test('floating decks can be landed on, and passed underneath', () => {
   assert.deepEqual([on.y, on.grounded, on.dead], [3, true, false]);
 });
 
-test('the camera ignores jumps, follows climbs smoothly, and never loses the cube', () => {
+test('the camera ignores jumps, glides through climbs and drops, and never loses the cube', () => {
   const dt = 1 / 240;
   const cube = { mode: 'cube', gravity: 1 } as const;
-  let camera = 0;
-  for (let t = 0; t < 0.4; t += dt) camera = followCamera(camera, { ...cube, y: 21 * t - 52.5 * t * t, vy: 21 - 105 * t }, dt);
-  assert.equal(camera, 0);
+  const camera = { y: 0, vy: 0 };
+  for (let t = 0; t < 0.4; t += dt) followCamera(camera, { ...cube, y: 21 * t - 52.5 * t * t, vy: 21 - 105 * t }, dt);
+  assert.equal(camera.y, 0);
 
   for (let i = 0; i < 480; i++) {
-    const next = followCamera(camera, { ...cube, y: 6, vy: 0 }, dt);
-    assert.ok(next >= camera && next - camera < 0.15, 'no jolts');
-    camera = next;
+    const { y, vy } = camera;
+    followCamera(camera, { ...cube, y: 6, vy: 0 }, dt);
+    assert.ok(camera.y >= y && camera.y - y < 0.05, 'no jolts');
+    assert.ok(Math.abs(camera.vy - vy) < 1.5, 'eases in as well as out');
   }
-  assert.ok(camera > 2 && camera < 4);
+  assert.ok(camera.y > 2 && camera.y < 4);
 
   let [y, vy] = [6, 0];
   while (y > 0) {
     y = Math.max(0, y + vy * dt);
     vy -= 105 * dt;
-    const next = followCamera(camera, { ...cube, y, vy }, dt);
-    assert.ok(camera - next < 0.2, 'no jolts');
-    camera = next;
-    assert.ok(y - camera >= -1.4 - 1e-9);
+    const before: number = camera.y;
+    followCamera(camera, { ...cube, y, vy }, dt);
+    assert.ok(before - camera.y < 0.2, 'no jolts');
+    assert.ok(y - camera.y >= -1.4 - 1e-9);
   }
-  for (let i = 0; i < 480; i++) camera = followCamera(camera, { ...cube, y: 0, vy: 0 }, dt);
-  assert.ok(camera < 0.01);
+  for (let i = 0; i < 480; i++) followCamera(camera, { ...cube, y: 0, vy: 0 }, dt);
+  assert.ok(camera.y < 0.01);
   // A corridor fits on the screen, so flying along its ceiling moves nothing.
-  assert.equal(followCamera(0, { mode: 'wave', gravity: 1, y: 7.3, vy: 0 }, dt), 0);
+  const still = { y: 0, vy: 0 };
+  followCamera(still, { mode: 'wave', gravity: 1, y: 7.3, vy: 0 }, dt);
+  assert.deepEqual(still, { y: 0, vy: 0 });
+});
+
+test('the camera moves the same at any frame rate', () => {
+  const after = (fps: number) => {
+    const camera = { y: 0, vy: 0 };
+    for (let i = 0; i < fps / 4; i++) followCamera(camera, { mode: 'cube', gravity: 1, y: 6, vy: 0 }, 1 / fps);
+    return camera.y;
+  };
+  assert.ok(Math.abs(after(60) - after(240)) < 1e-9);
 });
 
 test('sections cover the song and are named after what happens in it', () => {

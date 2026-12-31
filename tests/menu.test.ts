@@ -79,7 +79,7 @@ test('settings survive a round trip, and damaged or blocked storage is harmless'
   const store = new FakeStore();
   const data = new SavedData(store);
   assert.deepEqual(data.loadSettings(), DEFAULT_SETTINGS);
-  const changed = { difficulty: 'insane', offsetMs: -60, volume: 35, autoCheckpoints: true } as const;
+  const changed = { difficulty: 'insane', offsetMs: -60, volume: 35, autoCheckpoints: true, reducedMotion: true } as const;
   data.saveSettings(changed);
   assert.deepEqual(data.loadSettings(), changed);
 
@@ -95,6 +95,17 @@ test('settings survive a round trip, and damaged or blocked storage is harmless'
   blocked.recordRun('a', 'easy', 50, 1);
   assert.deepEqual(blocked.loadBest('a'), {});
   new SavedData(null).saveSettings(changed);
+});
+
+test('reduced motion follows the system until the player has chosen', () => {
+  const store = new FakeStore();
+  const data = new SavedData(store);
+  assert.equal(data.loadSettings(true).reducedMotion, true);
+  // Settings saved before the option existed don't count as a choice.
+  store.setItem('dashr.settings', '{"volume":50}');
+  assert.equal(data.loadSettings(true).reducedMotion, true);
+  data.saveSettings({ ...DEFAULT_SETTINGS, reducedMotion: false });
+  assert.equal(data.loadSettings(true).reducedMotion, false);
 });
 
 test('the track hash depends on every byte and nothing else', () => {

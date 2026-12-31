@@ -53,9 +53,13 @@ const FONT = '"Arial Black", "Segoe UI Black", system-ui, sans-serif';
 const GRID_PARALLAX = 0.25;
 /** Blocks per grid cell. */
 const GRID_CELL = 2;
-/** How much a full-strength bass hit enlarges the view, and the grid on top of that. */
-const CAMERA_PULSE = 0.018;
-const GRID_PULSE = 0.03;
+/** How much a full-strength bass hit enlarges the view: barely enough to feel. */
+const CAMERA_PULSE = 0.0045;
+/**
+ * Share of the bass pulse that reaches the background, ground and other large areas. They must
+ * never flash or compete with what the player has to react to.
+ */
+const BACKGROUND_PULSE = 0.2;
 
 /** Neon halo, widest first: extra stroke width in blocks, and opacity. They add up towards the core. */
 const GLOW_LAYERS = [
@@ -68,8 +72,8 @@ const GLOW_LAYERS = [
 
 /** Thickness in blocks, and opacity, of each pass over the background grid. */
 const GRID_LAYERS = [
-  [0.13, 0.11],
-  [0.022, 0.46],
+  [0.13, 0.05],
+  [0.022, 0.24],
 ] as const;
 
 /** Pads and orbs keep their colours whatever the palette does, so they always read the same. */
@@ -93,7 +97,7 @@ const PORTAL_HALF_WIDTH = 0.75;
 const MOTIF_PARALLAX = 0.12;
 const MOTIF_SPACING = 7.5;
 const MOTE_PARALLAX = 0.4;
-const MOTE_COUNT = 42;
+const MOTE_COUNT = 24;
 /** Blocks from the top of a pit to its bottom, and size of the spikes that line it. */
 const PIT_FLOOR = 2.3;
 const PIT_SPIKE = 0.62;
@@ -126,7 +130,7 @@ const SPARKS_PER_SECOND = 55;
 
 const SHAKE_SECONDS = 0.28;
 /** Largest shake offset, in blocks. */
-const SHAKE_SIZE = 0.2;
+const SHAKE_SIZE = 0.07;
 /** The cube breaks into this many pieces per side. */
 const CHUNKS_PER_SIDE = 5;
 const EXPLOSION_SPARKS = 14;
@@ -142,7 +146,8 @@ interface TrailPoint {
 export class Renderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  /** Low detail: only a plain backdrop and what matters for play. */
+  private reducedMotion = false;
   private readonly particles = new ParticlePool(160);
 
   private readonly tiles: BlockTiles;
@@ -185,12 +190,13 @@ export class Renderer {
   private speed = SCROLL_SPEED;
   /** Outline width in pixels. */
   private line = 1;
-  /** Colours and bass pulse of the current frame. */
+  /** Colours and bass pulse of the current frame; the background gets a weaker pulse. */
   private look: Look = lookAt([], 0);
   private hue = 0;
   private hazardHue = 0;
   private energy = 0;
   private pulse = 0;
+  private backPulse = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -202,6 +208,10 @@ export class Renderer {
 
   setTrack(analysis: AudioAnalysis): void {
     this.analysis = analysis;
+  }
+
+  setReducedMotion(on: boolean): void {
+    this.reducedMotion = on;
   }
 
   /**
@@ -222,8 +232,9 @@ export class Renderer {
     this.line = Math.max(2, this.unit * 0.05);
     this.hue = this.look.main;
     this.hazardHue = this.look.hazard;
-    this.energy = this.smoothEnergy(songTime);
-    this.pulse = this.reducedMotion.matches ? 0 : bass;
+    this.energy = this.reducedMotion ? 0 : this.smoothEnergy(songTime);
+    this.pulse = this.reducedMotion ? 0 : bass;
+    this.backPulse = this.pulse * BACKGROUND_PULSE;
     this.updateEffects(view, dt);
 
     const { ctx } = this;
@@ -232,10 +243,10 @@ export class Renderer {
     this.drawBackdrop(view);
     if (view) {
       const decor = this.decorOf(view.level);
-      this.drawHangings(decor);
+      if (!this.reducedMotion) this.drawHangings(decor);
       this.drawAttempt(view);
       this.drawPits(view);
-      this.drawArrows(decor);
+      if (!this.reducedMotion) this.drawArrows(decor);
       this.drawPortals(view, 'behind');
       this.drawBlocks(view, decor);
       this.drawRoofs(view, decor);
@@ -420,11 +431,11 @@ export class Renderer {
     const zoom = 1 + CAMERA_PULSE * this.pulse;
     let shakeX = 0;
     let shakeY = 0;
-    if (view && isBroken(view) && !this.reducedMotion.matches) {
+    if (view && isBroken(view) && !this.reducedMotion) {
       const t = view.sinceDeath - HIT_STOP;
       const size = SHAKE_SIZE * unit * Math.max(0, 1 - t / SHAKE_SECONDS) ** 2;
-      shakeX = Math.cos(t * 95) * size;
-      shakeY = Math.sin(t * 121 + 1) * size;
+      shakeX = Math.cos(t * 60) * size;
+      shakeY = Math.sin(t * 77 + 1) * size;
     }
     ctx.translate(pivotX + shakeX, baseY + shakeY);
     ctx.scale(zoom, zoom);
@@ -464,23 +475,20 @@ export class Renderer {
   }
 
   private drawBackdrop(view: GameView | null): void {
-    const { ctx, width, height, unit, hue, pulse, energy } = this;
+    const { ctx, width, height, unit, hue, backPulse, energy } = this;
     const margin = MARGIN * unit;
     // The distance also moves less when the camera climbs.
     const horizon = this.baseY + (this.groundY - this.baseY) * GRID_PARALLAX;
     const sky = ctx.createLinearGradient(0, 0, 0, horizon);
-    sky.addColorStop(0, `hsl(${hue} 70% 4%)`);
-    sky.addColorStop(1, `hsl(${hue} 75% ${9 + 4 * energy + 4 * pulse}%)`);
+    sky.addColorStop(0, `hsl(${hue} 45% 3%)`);
+    sky.addColorStop(1, `hsl(${hue} 45% ${7 + 2 * energy + 3 * backPulse}%)`);
     // Everything further down is behind the ground, or in the dark of a pit.
     const bottom = Math.min(height + margin, this.groundY + PIT_FADE * unit);
     ctx.fillStyle = sky;
     ctx.fillRect(-margin, -margin, width + 2 * margin, bottom + margin);
+    if (this.reducedMotion) return;
 
     ctx.save();
-    const scale = 1 + GRID_PULSE * pulse;
-    ctx.translate(width / 2, horizon);
-    ctx.scale(scale, scale);
-    ctx.translate(-width / 2, -horizon);
     ctx.globalCompositeOperation = 'lighter';
 
     const cell = GRID_CELL * unit;
@@ -492,8 +500,8 @@ export class Renderer {
     const lastRow = Math.ceil((horizon + margin) / cell);
 
     // A scattering of lit tiles. Chosen by position, so they scroll with the grid.
-    ctx.fillStyle = `hsl(${hue} 100% 50%)`;
-    ctx.globalAlpha = 0.03 + 0.03 * energy + 0.12 * pulse;
+    ctx.fillStyle = `hsl(${hue} 50% 50%)`;
+    ctx.globalAlpha = 0.02 + 0.015 * energy + 0.05 * backPulse;
     for (let column = firstColumn; column < lastColumn; column++) {
       for (let row = firstRow; row < lastRow; row++) {
         if (!isLitTile(column, row)) continue;
@@ -501,8 +509,8 @@ export class Renderer {
       }
     }
 
-    const brightness = 0.35 + 0.25 * energy + 0.7 * pulse;
-    ctx.fillStyle = `hsl(${hue} 100% 55%)`;
+    const brightness = 0.35 + 0.15 * energy + 0.5 * backPulse;
+    ctx.fillStyle = `hsl(${hue} 55% 55%)`;
     for (const [thickness, alpha] of GRID_LAYERS) {
       const line = Math.max(1, thickness * unit);
       ctx.globalAlpha = alpha * brightness;
@@ -521,24 +529,24 @@ export class Renderer {
     this.drawMotes(view);
   }
 
-  /** Large, faint shapes far away that turn slowly and swell with the bass. */
+  /** Large, very faint shapes far away that turn slowly. */
   private drawMotif(motif: Motif, strength: number, horizon: number): void {
-    const { ctx, width, unit, hue, pulse, energy } = this;
+    const { ctx, width, unit, hue, backPulse, energy } = this;
     const spacing = MOTIF_SPACING * unit;
     const scroll = this.cameraX * unit * MOTIF_PARALLAX;
     const last = Math.ceil((scroll + width) / spacing) + 1;
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineJoin = 'miter';
-    ctx.strokeStyle = `hsl(${hue} 100% 60%)`;
+    ctx.strokeStyle = `hsl(${hue} 50% 60%)`;
     for (let i = Math.floor(scroll / spacing) - 1; i <= last; i++) {
-      const size = unit * (1 + 1.5 * hash01(i, 1)) * (1 + 0.14 * pulse);
+      const size = unit * (1 + 1.5 * hash01(i, 1));
       ctx.save();
       ctx.translate((i + 0.7 * hash01(i, 2)) * spacing - scroll, horizon - unit * (2.2 + 5 * hash01(i, 3)));
       // Chevrons point up, towards the drop; the others turn.
       if (motif !== 'chevrons') ctx.rotate(this.age * 0.12 * (i % 2 === 0 ? 1 : -1) + i);
-      for (const [line, alpha] of [[0.3, 0.05], [0.07, 0.16]]) {
+      for (const [line, alpha] of [[0.3, 0.02], [0.07, 0.07]]) {
         ctx.lineWidth = line * unit;
-        ctx.globalAlpha = strength * alpha * (0.6 + 0.6 * energy + 1.3 * pulse);
+        ctx.globalAlpha = strength * alpha * (0.6 + 0.4 * energy + backPulse);
         strokeMotif(ctx, motif, size);
       }
       ctx.restore();
@@ -547,22 +555,22 @@ export class Renderer {
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  /** Floating specks of light, nearer than the grid. They flare up with the music. */
+  /** Floating specks of light, nearer than the grid. */
   private drawMotes(view: GameView | null): void {
-    const { ctx, width, height, unit, hue, pulse, energy } = this;
+    const { ctx, width, height, unit, hue, backPulse, energy } = this;
     const span = width + 2 * unit;
     const lift = ((view?.cameraY ?? 0) * unit * MOTE_PARALLAX) % height;
     ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = `hsl(${hue} 100% 75%)`;
+    ctx.fillStyle = `hsl(${hue} 50% 70%)`;
     for (let i = 0; i < MOTE_COUNT; i++) {
       const depth = 0.4 + 0.6 * hash01(i, 11);
       const x = hash01(i, 12) * span - this.cameraX * unit * MOTE_PARALLAX * depth;
       const y = hash01(i, 13) * height + lift * depth - this.age * unit * 0.25 * depth;
       const twinkle = 0.5 + 0.5 * Math.sin(this.age * (0.8 + hash01(i, 14)) + i);
-      const size = unit * 0.075 * depth * (1 + 0.8 * pulse);
+      const size = unit * 0.075 * depth;
       const left = wrap(x, span) - unit;
       const top = wrap(y, height);
-      ctx.globalAlpha = (0.1 + 0.25 * energy + 0.5 * pulse) * twinkle * depth;
+      ctx.globalAlpha = (0.1 + 0.1 * energy + 0.3 * backPulse) * twinkle * depth;
       ctx.fillRect(left - size / 2, top - size / 2, size, size);
       ctx.globalAlpha *= 0.22;
       ctx.fillRect(left - size * 1.5, top - size * 1.5, size * 3, size * 3);
@@ -573,10 +581,10 @@ export class Renderer {
 
   /** Chains with a lamp at the end, and conduits with light running through them. */
   private drawHangings({ hangings }: Decor): void {
-    const { ctx, unit, hue, pulse } = this;
+    const { ctx, unit, hue, backPulse } = this;
     const top = -MARGIN * unit;
     const flow = -((this.age * FLOW_SPEED * unit) % (2.4 * unit));
-    ctx.strokeStyle = `hsl(${hue} 60% 45%)`;
+    ctx.strokeStyle = `hsl(${hue} 30% 35%)`;
     for (let i = firstPast(hangings, this.leftEdge); i < hangings.length && hangings[i].x <= this.rightEdge; i++) {
       const { kind } = hangings[i];
       const x = this.screenX(hangings[i].x);
@@ -594,17 +602,17 @@ export class Renderer {
         ctx.stroke();
       };
       if (kind === 'chain') {
-        stroke(0.16, 0.45, [0.2, 0.14]);
-        stroke(0.05, 0.6, []);
+        stroke(0.16, 0.25, [0.2, 0.14]);
+        stroke(0.05, 0.3, []);
         ctx.setLineDash([]);
-        ctx.globalAlpha = 0.5 + 0.5 * pulse;
-        ctx.fillStyle = `hsl(${hue} 100% 75%)`;
+        ctx.globalAlpha = 0.25 + 0.3 * backPulse;
+        ctx.fillStyle = `hsl(${hue} 50% 65%)`;
         ctx.fillRect(x - unit * 0.12, y, unit * 0.24, unit * 0.24);
-        ctx.globalAlpha = 0.12 + 0.2 * pulse;
+        ctx.globalAlpha = 0.05 + 0.1 * backPulse;
         ctx.fillRect(x - unit * 0.3, y - unit * 0.18, unit * 0.6, unit * 0.6);
       } else {
-        stroke(0.26, 0.3, []);
-        stroke(0.08, 0.35 + 0.5 * pulse, [0.7, 1.7], -flow);
+        stroke(0.26, 0.18, []);
+        stroke(0.08, 0.2 + 0.3 * backPulse, [0.7, 1.7], -flow);
       }
     }
     ctx.setLineDash([]);
@@ -617,7 +625,7 @@ export class Renderer {
     const { ctx, unit, hue } = this;
     const turns: Record<Direction, number> = { on: 0, up: -Math.PI / 2, down: Math.PI / 2 };
     ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = `hsl(${hue} 100% 70%)`;
+    ctx.strokeStyle = `hsl(${hue} 60% 65%)`;
     ctx.lineJoin = 'miter';
     for (let i = firstPast(arrows, this.leftEdge); i < arrows.length && arrows[i].x <= this.rightEdge; i++) {
       ctx.save();
@@ -630,7 +638,7 @@ export class Renderer {
         ctx.moveTo(x - 0.16 * unit, -0.4 * unit);
         ctx.lineTo(x + 0.16 * unit, 0);
         ctx.lineTo(x - 0.16 * unit, 0.4 * unit);
-        for (const [width, alpha] of [[0.3, 0.1], [0.1, 0.5]]) {
+        for (const [width, alpha] of [[0.3, 0.05], [0.1, 0.3]]) {
           ctx.lineWidth = width * unit;
           ctx.globalAlpha = alpha * (0.45 + 0.75 * (1 - lit));
           ctx.stroke();
@@ -655,7 +663,7 @@ export class Renderer {
 
   /** The dark inside of every pit, with spikes along the bottom that nobody lives to touch. */
   private drawPits(view: GameView): void {
-    const { ctx, unit, groundY, height, hue, hazardHue, pulse } = this;
+    const { ctx, unit, groundY, height, hue, hazardHue, backPulse } = this;
     const { pits } = view.level;
     const margin = MARGIN * unit;
     if (groundY > height + margin) return;
@@ -670,7 +678,7 @@ export class Renderer {
       const depth = ctx.createLinearGradient(0, top, 0, bottom);
       depth.addColorStop(0, `hsl(${hue} 80% 3% / 0)`);
       depth.addColorStop((2 * PIT_FADE) / (PIT_FLOOR + PIT_FADE), `hsl(${hue} 80% 3%)`);
-      depth.addColorStop(1, `hsl(${hazardHue} 90% ${13 + 9 * pulse}%)`);
+      depth.addColorStop(1, `hsl(${hazardHue} 90% ${13 + 9 * backPulse}%)`);
       ctx.fillStyle = depth;
       ctx.fillRect(left, top, width, bottom - top);
       ctx.fillStyle = `hsl(${hazardHue} 80% 5%)`;
@@ -691,7 +699,7 @@ export class Renderer {
       }
       ctx.fillStyle = '#05060a';
       ctx.fill();
-      ctx.strokeStyle = `hsl(${hazardHue} 100% 65% / ${0.65 + 0.35 * pulse})`;
+      ctx.strokeStyle = `hsl(${hazardHue} 100% 65% / ${0.65 + 0.35 * backPulse})`;
       ctx.lineWidth = Math.max(1, unit * 0.04);
       ctx.lineJoin = 'round';
       ctx.stroke();
@@ -699,20 +707,20 @@ export class Renderer {
   }
 
   private drawGround(view: GameView | null): void {
-    const { ctx, height, groundY, unit, hue, pulse } = this;
+    const { ctx, height, groundY, unit, hue, backPulse } = this;
     const margin = MARGIN * unit;
     if (groundY > height + margin) return;
     const depth = Math.max(0, height - groundY + margin);
     const soil = ctx.createLinearGradient(0, groundY, 0, groundY + 2.6 * unit);
-    soil.addColorStop(0, `hsl(${hue} 80% ${10 + 7 * pulse}%)`);
+    soil.addColorStop(0, `hsl(${hue} 80% ${9 + 7 * backPulse}%)`);
     soil.addColorStop(1, `hsl(${hue} 80% 3%)`);
-    const seamColor = `hsl(${hue} 100% 65% / ${0.14 + 0.2 * pulse})`;
+    const seamColor = `hsl(${hue} 100% 65% / ${0.1 + 0.2 * backPulse})`;
     const seam = Math.max(1, unit * 0.025);
     const spacing = 2;
-    const reach = unit * (0.6 + 0.7 * pulse);
+    const reach = unit * (0.5 + 0.7 * backPulse);
     const glow = ctx.createLinearGradient(0, groundY - reach, 0, groundY + reach);
     glow.addColorStop(0, `hsl(${hue} 100% 55% / 0)`);
-    glow.addColorStop(0.5, `hsl(${hue} 100% 55% / ${0.32 + 0.28 * pulse})`);
+    glow.addColorStop(0.5, `hsl(${hue} 100% 55% / ${0.24 + 0.28 * backPulse})`);
     glow.addColorStop(1, `hsl(${hue} 100% 55% / 0)`);
     const line = Math.max(2, unit * 0.045);
 
@@ -817,7 +825,7 @@ export class Renderer {
 
   /** Dark columns from floating decks down into the void, with light running down inside them. */
   private drawSupports(blocks: readonly Block[], first: number, last: number): void {
-    const { ctx, unit, hue, height, pulse } = this;
+    const { ctx, unit, hue, height, backPulse } = this;
     const end = Math.min(height + MARGIN * unit, this.screenY(-PIT_FLOOR));
     const each = (paint: (x: number, y: number, half: number, length: number) => void) => {
       for (let i = first; i < last; i++) {
@@ -849,11 +857,11 @@ export class Renderer {
     });
 
     ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = `hsl(${hue} 100% 60% / ${0.16 + 0.3 * pulse})`;
+    ctx.fillStyle = `hsl(${hue} 100% 60% / ${0.12 + 0.3 * backPulse})`;
     each((x, y, half, length) => ctx.fillRect(x - half * 0.4, y, half * 0.8, length));
-    ctx.fillStyle = `hsl(${hue} 100% 75% / 0.55)`;
+    ctx.fillStyle = `hsl(${hue} 80% 65% / 0.3)`;
     const spacing = 2.5 * unit;
-    const flow = (this.age * FLOW_SPEED * unit) % spacing;
+    const flow = this.reducedMotion ? 0 : (this.age * FLOW_SPEED * unit) % spacing;
     each((x, y, half, length) => {
       for (let light = flow; light < length; light += spacing) {
         ctx.fillRect(x - half * 0.4, y + light, half * 0.8, Math.min(unit * 0.45, length - light));
@@ -1077,7 +1085,7 @@ export class Renderer {
 
   /** The slab over every ship and wave part, a mirror image of the ground. */
   private drawCeilings(view: GameView): void {
-    const { ctx, unit, hue, pulse } = this;
+    const { ctx, unit, hue, backPulse } = this;
     const { parts, timeline } = view.level;
     const y = this.screenY(CEILING);
     const top = -MARGIN * unit;
@@ -1088,13 +1096,13 @@ export class Renderer {
       if (x0 >= x1) continue;
       const left = this.screenX(x0);
       const width = (x1 - x0) * unit;
-      ctx.fillStyle = `hsl(${hue} 80% ${10 + 7 * pulse}%)`;
+      ctx.fillStyle = `hsl(${hue} 80% ${9 + 7 * backPulse}%)`;
       ctx.fillRect(left, top, width, y - top);
 
       ctx.globalCompositeOperation = 'lighter';
-      const reach = unit * (0.6 + 0.7 * pulse);
+      const reach = unit * (0.5 + 0.7 * backPulse);
       const glow = ctx.createLinearGradient(0, y, 0, y + reach);
-      glow.addColorStop(0, `hsl(${hue} 100% 55% / ${0.32 + 0.28 * pulse})`);
+      glow.addColorStop(0, `hsl(${hue} 100% 55% / ${0.24 + 0.28 * backPulse})`);
       glow.addColorStop(1, `hsl(${hue} 100% 55% / 0)`);
       ctx.fillStyle = glow;
       ctx.fillRect(left, y, width, reach);
@@ -1463,7 +1471,7 @@ export class Renderer {
   private drawCube(view: GameView): void {
     const { ctx, unit } = this;
     const impact = this.landingImpact(view);
-    const squash = this.reducedMotion.matches ? 0 : SQUASH * impact;
+    const squash = this.reducedMotion ? 0 : SQUASH * impact;
 
     ctx.save();
     // Squash towards the surface, not along the cube's own, rotated, axes.

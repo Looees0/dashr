@@ -8,6 +8,7 @@
  */
 
 import { followCamera } from './camera.ts';
+import type { Camera } from './camera.ts';
 import type { Level } from './levelGenerator.ts';
 import { PHYSICS_DT, createPlayer, stepPlayer } from './physics.ts';
 import type { Gravity, Mode, PlayerState } from './physics.ts';
@@ -62,7 +63,7 @@ export interface Checkpoint extends Moment {
   player: Readonly<PlayerState>;
   launch: Launch | null;
   corners: readonly Moment[];
-  cameraY: number;
+  camera: Readonly<Camera>;
 }
 
 export interface GameView {
@@ -121,7 +122,7 @@ export class GameEngine {
   private autoDueAt = AUTO_CHECKPOINT_SECONDS;
 
   private player: PlayerState = createPlayer();
-  private cameraY = 0;
+  private camera: Camera = { y: 0, vy: 0 };
   /** y, rotation and camera one step earlier, for drawing between steps. */
   private previousY = 0;
   private previousRotation = 0;
@@ -186,7 +187,7 @@ export class GameEngine {
     const time = step * PHYSICS_DT;
     this.checkpoints.push({
       time, step, x: player.x, y: player.y,
-      player: { ...player }, launch: this.launch, corners: [...this.corners], cameraY: this.cameraY,
+      player: { ...player }, launch: this.launch, corners: [...this.corners], camera: { ...this.camera },
     });
     this.autoDueAt = time + AUTO_CHECKPOINT_SECONDS;
     return true;
@@ -244,11 +245,11 @@ export class GameEngine {
     const { mode, vy, gravity, padsUsed, orbsUsed } = player;
     this.previousY = player.y;
     this.previousRotation = player.rotation;
-    this.previousCameraY = this.cameraY;
+    this.previousCameraY = this.camera.y;
     const from = { time: time - PHYSICS_DT, x: player.x, y: player.y };
     stepPlayer(player, positionAt(level.timeline, time), held, level);
 
-    this.cameraY = followCamera(this.cameraY, player, PHYSICS_DT);
+    followCamera(this.camera, player, PHYSICS_DT);
 
     if (player.gravity !== gravity) this.flippedAt = time;
     if (player.landed) {
@@ -284,7 +285,7 @@ export class GameEngine {
       mode: this.player.mode,
       x: positionAt(this.level.timeline, songTime),
       y: this.previousY + (this.player.y - this.previousY) * blend,
-      cameraY: this.previousCameraY + (this.cameraY - this.previousCameraY) * blend,
+      cameraY: this.previousCameraY + (this.camera.y - this.previousCameraY) * blend,
       vy: this.player.vy,
       gravity: this.player.gravity,
       flippedAt: this.flippedAt,
@@ -329,14 +330,15 @@ export class GameEngine {
     this.music.play(this.startTime, 0);
   }
 
-  private restore({ time, step, player, launch, corners, cameraY }: Checkpoint): void {
+  private restore({ time, step, player, launch, corners, camera }: Checkpoint): void {
     this.resetPlayer(time);
     this.player = { ...player };
     this.previousY = player.y;
     this.previousRotation = player.rotation;
     this.launch = launch;
     this.corners = [...corners];
-    this.cameraY = this.previousCameraY = cameraY;
+    this.camera = { ...camera };
+    this.previousCameraY = camera.y;
     this.step = step;
   }
 
@@ -346,7 +348,8 @@ export class GameEngine {
     this.player = createPlayer(positionAt(this.level.timeline, fromSongTime));
     this.previousY = 0;
     this.previousRotation = 0;
-    this.cameraY = this.previousCameraY = 0;
+    this.camera = { y: 0, vy: 0 };
+    this.previousCameraY = 0;
     this.flippedAt = null;
     this.landing = null;
     this.launch = null;

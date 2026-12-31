@@ -42,6 +42,7 @@ const volumeSlider = element<HTMLInputElement>('volume');
 const volumeValue = element('volume-value');
 const practiceOption = element<HTMLInputElement>('practice-option');
 const autoOption = element<HTMLInputElement>('auto-option');
+const reducedOption = element<HTMLInputElement>('reduced-option');
 const playButton = element<HTMLButtonElement>('play');
 const chooseButton = element<HTMLButtonElement>('choose');
 const fileInput = element<HTMLInputElement>('file');
@@ -62,7 +63,7 @@ const removeButton = element<HTMLButtonElement>('remove');
 const autoButton = element<HTMLButtonElement>('auto');
 
 const saved = new SavedData(browserStore());
-const settings = saved.loadSettings();
+const settings = saved.loadSettings(matchMedia('(prefers-reduced-motion: reduce)').matches);
 /** Not saved: opening the game always starts with real runs. */
 let practice = false;
 
@@ -217,7 +218,7 @@ function setUpCopyButton(button: HTMLButtonElement, score: () => Score | null): 
 
 /** Makes every control show the current settings, and applies them to the audio. */
 function applySettings(): void {
-  const { difficulty, offsetMs, volume, autoCheckpoints } = settings;
+  const { difficulty, offsetMs, volume, autoCheckpoints, reducedMotion } = settings;
   for (const input of difficultyPicker.querySelectorAll('input')) input.checked = input.value === difficulty;
   offsetSlider.value = String(offsetMs);
   offsetValue.textContent = `${offsetMs > 0 ? '+' : ''}${offsetMs} ms`;
@@ -225,6 +226,8 @@ function applySettings(): void {
   volumeValue.textContent = `${volume}%`;
   output.setOffset(offsetMs / 1000);
   output.setVolume(volume / 100);
+  reducedOption.checked = reducedMotion;
+  renderer.setReducedMotion(reducedMotion);
 
   practiceOption.checked = practice;
   autoOption.checked = autoCheckpoints;
@@ -470,6 +473,7 @@ offsetSlider.addEventListener('change', () => {
 volumeSlider.addEventListener('input', () => changeSettings({ volume: Number(volumeSlider.value) }));
 practiceOption.addEventListener('change', () => setPractice(practiceOption.checked));
 autoOption.addEventListener('change', () => changeSettings({ autoCheckpoints: autoOption.checked }));
+reducedOption.addEventListener('change', () => changeSettings({ reducedMotion: reducedOption.checked }));
 listenButton.addEventListener('click', () => {
   if (preview) stopPreview();
   else void listenFrom(waveform.currentPosition);

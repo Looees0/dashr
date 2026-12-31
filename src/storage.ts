@@ -11,6 +11,8 @@ export interface Settings {
   /** Percent. */
   volume: number;
   autoCheckpoints: boolean;
+  /** Low detail: no zoom, shake, background decoration or flashing. */
+  reducedMotion: boolean;
 }
 
 /** Must stay below the restart delay, or music could be due before it is queued. */
@@ -20,6 +22,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   offsetMs: 0,
   volume: 100,
   autoCheckpoints: false,
+  reducedMotion: false,
 };
 
 export interface BestRun {
@@ -44,7 +47,8 @@ export class SavedData {
     this.store = store;
   }
 
-  loadSettings(): Settings {
+  /** `prefersReducedMotion` is what the system asks for. It decides until a choice has been saved. */
+  loadSettings(prefersReducedMotion: boolean = DEFAULT_SETTINGS.reducedMotion): Settings {
     const saved = this.read(SETTINGS_KEY);
     const { difficulty, offsetMs, volume, autoCheckpoints } = DEFAULT_SETTINGS;
     return {
@@ -52,6 +56,7 @@ export class SavedData {
       offsetMs: numberIn(saved.offsetMs, -MAX_OFFSET_MS, MAX_OFFSET_MS) ?? offsetMs,
       volume: numberIn(saved.volume, 0, 100) ?? volume,
       autoCheckpoints: typeof saved.autoCheckpoints === 'boolean' ? saved.autoCheckpoints : autoCheckpoints,
+      reducedMotion: typeof saved.reducedMotion === 'boolean' ? saved.reducedMotion : prefersReducedMotion,
     };
   }
 

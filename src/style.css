@@ -277,12 +277,12 @@ input {
   accent-color: var(--cube);
 }
 
-#practice-options {
+#toggles {
   display: grid;
   gap: 0.35rem;
 }
 
-#practice-options label:has(:disabled) {
+#toggles label:has(:disabled) {
   opacity: 0.5;
 }
 

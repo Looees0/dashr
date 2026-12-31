@@ -2,6 +2,7 @@
 
 import { energyAt, findPassages, nearestBass } from './audioAnalyzer.ts';
 import type { AudioAnalysis, Passage } from './audioAnalyzer.ts';
+import type { DifficultySettings } from './difficulty.ts';
 import { SCROLL_SPEED } from './physics.ts';
 import type { Mode } from './physics.ts';
 import { buildTimeline } from './timeline.ts';
@@ -31,7 +32,8 @@ const PREFERRED: Record<'calm' | 'high', readonly Mode[]> = {
   high: ['wave', 'ship', 'cube'],
 };
 
-export function planParts(analysis: AudioAnalysis): LevelPart[] {
+/** Takes the difficulty's settings because not every difficulty uses every mode. */
+export function planParts(analysis: AudioAnalysis, { allowWave }: Pick<DifficultySettings, 'allowWave'>): LevelPart[] {
   const passages = splitLong(mainPassages(analysis), analysis);
 
   // Calm and high passages rotate through their modes separately, so that both get
@@ -43,7 +45,7 @@ export function planParts(analysis: AudioAnalysis): LevelPart[] {
     // Every level opens as an ordinary cube; after that no mode comes twice in a row.
     if (i > 0) {
       mode = PREFERRED[kind]
-        .filter((option) => option !== mode)
+        .filter((option) => option !== mode && (allowWave || option !== 'wave'))
         .reduce((best, option) => (uses[kind][option] < uses[kind][best] ? option : best));
     }
     uses[kind][mode]++;

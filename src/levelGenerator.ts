@@ -109,12 +109,13 @@ export interface Level extends Obstacles {
   beats: readonly number[];
 }
 
-/** `parts` can be given to choose the modes and speeds by hand. */
+/** `chosenParts` can be given to choose the modes and speeds by hand; they are then used as they are. */
 export function generateLevel(
   analysis: AudioAnalysis,
-  parts: readonly LevelPart[] = planParts(analysis),
+  chosenParts?: readonly LevelPart[],
   settings: DifficultySettings = DIFFICULTY_SETTINGS.normal,
 ): Level {
+  const parts = chosenParts ?? planParts(analysis, settings);
   const beats = selectBeats(analysis, parts, settings);
   const timeline = timelineOf(parts, settings.speed);
   const phrases = parts.map((part) => phrasesOf(part, beats, analysis, timeline, settings));

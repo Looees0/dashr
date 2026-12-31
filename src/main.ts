@@ -148,7 +148,7 @@ function chartOf({ features, charts }: Track): Chart {
   if (!chart) {
     const rules = DIFFICULTY_SETTINGS[difficulty];
     const analysis = detectBeats(features, rules.onsets);
-    chart = { analysis, level: generateLevel(analysis, planParts(analysis), rules) };
+    chart = { analysis, level: generateLevel(analysis, planParts(analysis, rules), rules) };
     charts.set(difficulty, chart);
   }
   return chart;

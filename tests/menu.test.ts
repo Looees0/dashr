@@ -14,7 +14,7 @@ test('harder means faster, with more to hit', () => {
     let beats = 0;
     for (let seed = 1; seed <= 20; seed++) {
       const analysis = randomSong(seed);
-      beats += generateLevel(analysis, planParts(analysis), DIFFICULTY_SETTINGS[difficulty]).beats.length;
+      beats += generateLevel(analysis, planParts(analysis, DIFFICULTY_SETTINGS[difficulty]), DIFFICULTY_SETTINGS[difficulty]).beats.length;
     }
     return beats;
   });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AudioAnalysis, BeatEvent } from '../src/audioAnalyzer.ts';
+import { DIFFICULTY_SETTINGS } from '../src/difficulty.ts';
 import { GameEngine } from '../src/gameEngine.ts';
 import { findPortalFailure, generateLevel, simulateRoute } from '../src/levelGenerator.ts';
 import type { Level } from '../src/levelGenerator.ts';
@@ -84,11 +85,13 @@ test('portals sit on the drops, in the mode and speed of the part they open', ()
 });
 
 test('parts cover the song without gaps, however it is built', () => {
-  for (let seed = 1; seed <= 100; seed++) {
+  for (let seed = 1; seed <= 200; seed++) {
+    // Easy has one mode fewer to choose from.
+    const difficulty = seed % 2 ? 'easy' : 'normal';
     const random = seededRandom(seed);
     const duration = 5 + random() * 200;
     const levels = Array.from({ length: Math.ceil(duration / 2) }, () => random());
-    const parts = planParts(song(duration, (t) => levels[Math.floor(t / 14)] > 0.5));
+    const parts = planParts(song(duration, (t) => levels[Math.floor(t / 14)] > 0.5), DIFFICULTY_SETTINGS[difficulty]);
     assert.equal(parts[0].start, 0);
     assert.equal(parts.at(-1)?.end, duration);
     for (let i = 1; i < parts.length; i++) {

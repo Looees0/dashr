@@ -35,7 +35,7 @@ Keep concerns strictly separated.
 - `src/waveform.ts` — Song preview in the menu: overview, close-up and detected beats.
 
 **Level generation**
-- `src/difficulty.ts` — What each difficulty changes: onset sensitivity, speed, jump gaps and flight gaps.
+- `src/difficulty.ts` — What each difficulty changes: onset sensitivity, speed, jump gaps, flight gaps and whether wave parts are allowed (not on Easy).
 - `src/levelGenerator.ts` — Deterministic level generation from analyzed beat events. Enforces playability constraints derived from physics constants.
 - `src/levelParts.ts` — Divides a song into parts, each with its own game mode and speed.
 - `src/songSections.ts` — Labels song sections as intro, verse, buildup, drop or outro.

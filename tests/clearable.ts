@@ -31,7 +31,7 @@ export function testDifficulty(difficulty: Difficulty): void {
     for (let seed = 1; seed <= 60; seed++) {
       const random = seededRandom(seed);
       const analysis = randomSong(seed);
-      const level = generateLevel(analysis, planParts(analysis), rules);
+      const level = generateLevel(analysis, planParts(analysis, rules), rules);
       assert.deepEqual(level.timeline[0].speed, SCROLL_SPEED * rules.speed);
       assert.equal(findPortalFailure(level), null);
       for (let run = 0; run < 3; run++) {

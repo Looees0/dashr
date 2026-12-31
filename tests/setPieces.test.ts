@@ -34,7 +34,7 @@ const TEMPOS = [84, 97, 110, 120, 128, 140, 155, 174];
 const levels = DIFFICULTIES.flatMap((difficulty) =>
   TEMPOS.map((bpm) => {
     const analysis = groove(bpm);
-    return { difficulty, bpm, level: generateLevel(analysis, planParts(analysis), DIFFICULTY_SETTINGS[difficulty]) };
+    return { difficulty, bpm, level: generateLevel(analysis, planParts(analysis, DIFFICULTY_SETTINGS[difficulty]), DIFFICULTY_SETTINGS[difficulty]) };
   }),
 );
 const of = (difficulty: string) => levels.filter((entry) => entry.difficulty === difficulty).map(({ level }) => level);
@@ -61,8 +61,10 @@ test('no archetype comes twice in a row, and all of them get used', () => {
   }
   for (const difficulty of DIFFICULTIES) {
     const used = new Set<PieceKind>(of(difficulty).flatMap(({ pieces }) => pieces.map(({ kind }) => kind)));
-    // Easy never asks for two presses within 0.2 s, which orb chains need.
-    const expected = [...CUBE_PIECES, ...SHIP_PIECES, ...WAVE_PIECES].filter((kind) => difficulty !== 'easy' || kind !== 'orbs');
+    // Easy has no wave parts, and never asks for two presses within 0.2 s, which orb chains need.
+    const expected: PieceKind[] = difficulty === 'easy'
+      ? [...CUBE_PIECES.filter((kind) => kind !== 'orbs'), ...SHIP_PIECES]
+      : [...CUBE_PIECES, ...SHIP_PIECES, ...WAVE_PIECES];
     for (const kind of expected) if (kind !== 'spikes') assert.ok(used.has(kind), `${difficulty} has no ${kind}`);
   }
 });
@@ -70,7 +72,7 @@ test('no archetype comes twice in a row, and all of them get used', () => {
 test('the same song and difficulty give the same level, other difficulties do not', () => {
   const analysis = groove(128);
   const make = (difficulty: (typeof DIFFICULTIES)[number]) =>
-    generateLevel(analysis, planParts(analysis), DIFFICULTY_SETTINGS[difficulty]);
+    generateLevel(analysis, planParts(analysis, DIFFICULTY_SETTINGS[difficulty]), DIFFICULTY_SETTINGS[difficulty]);
   for (const difficulty of DIFFICULTIES) assert.deepEqual(make(difficulty), make(difficulty));
   assert.notDeepEqual(make('easy').route, make('hard').route);
 });
